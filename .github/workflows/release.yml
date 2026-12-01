@@ -1,0 +1,61 @@
+﻿name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Release checks
+        run: npm run check:release
+        working-directory: Orrery/app
+      - name: Build archive from git tree
+        shell: bash
+        run: |
+          NAME="orrery-${GITHUB_REF_NAME}"
+          case "$RUNNER_OS" in
+            Windows) ARCHIVE="${NAME}-windows.zip"; git archive --format=zip --prefix="${NAME}/" -o "$ARCHIVE" HEAD ;;
+            macOS)   ARCHIVE="${NAME}-macos.tar.gz"; git archive --format=tar.gz --prefix="${NAME}/" -o "$ARCHIVE" HEAD ;;
+            Linux)   ARCHIVE="${NAME}-linux.tar.gz";  git archive --format=tar.gz --prefix="${NAME}/" -o "$ARCHIVE" HEAD ;;
+          esac
+          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+      - name: Verify archive contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            LIST=$(python -c "import sys,zipfile; [print(n) for n in zipfile.ZipFile(sys.argv[1]).namelist()]" "$ARCHIVE")
+          else
+            LIST=$(tar -tzf "$ARCHIVE")
+          fi
+
+          echo "$LIST"
+
+          # Forbidden: VCS data, local profiles/data/env, dependencies, secrets,
+          # and the draft license. .env.example is the only allowed .env file.
+          if printf '%s\n' "$LIST" | grep -Ev '(^|/)\.env\.example$' \
+            | grep -Eq '(^|/)\.git(/|$)|(^|/)profiles(/|$)|(^|/)data(/|$)|(^|/)node_modules(/|$)|(^|/)\.env($|\.)|\.key$|\.pem$|(^|/)id_rsa$|(^|/)auth\.json$|(^|/)LICENSE\.draft$'; then
+            echo "::error::Release archive contains forbidden files"
+            exit 1
+          fi
+          if ! printf '%s\n' "$LIST" | grep -Eq '(^|/)LICENSE$'; then
+            echo "::error::LICENSE is missing from the archive"
+            exit 1
+          fi
+          if ! printf '%s\n' "$LIST" | grep -Eq '(^|/)package-lock\.json$'; then
+            echo "::error::package-lock.json is missing from the archive"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orrery-${{ github.ref_name }}-${{ matrix.os }}
+          path: orrery-*
