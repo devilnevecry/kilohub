@@ -14,6 +14,54 @@ const EXTRAS = [
   { id: 'kilo-plugin-example', name: 'Kilo Plugin (example)', description: 'Пример плагина Kilo. Устанавливается через kilo plugin.', type: 'plugin', module: '@kilocode/plugin-example' }
 ];
 
+// Curated featured MCPs (canonical packages). Merged into the catalog so the
+// most common servers resolve by a stable short id even when the upstream
+// registry renames or drops them.
+const FEATURED = [
+  {
+    id: 'context7',
+    registryId: 'io.github.upstash/context7',
+    name: 'Context7',
+    description: 'Актуальная документация и примеры кода для библиотек и фреймворков (Upstash).',
+    version: 'latest',
+    kind: 'npm',
+    command: 'npx',
+    args: ['-y', '@upstash/context7-mcp'],
+    url: null,
+    requires: ['node'],
+    status: 'active',
+    publishedAt: null
+  },
+  {
+    id: 'github',
+    registryId: 'io.github.github/github-mcp-server',
+    name: 'GitHub',
+    description: 'Работа с репозиториями, issues, PR, поиском кода и Actions (официальный GitHub MCP).',
+    version: 'latest',
+    kind: 'npm',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-github'],
+    url: null,
+    requires: ['node'],
+    status: 'active',
+    publishedAt: null
+  },
+  {
+    id: 'playwright',
+    registryId: 'io.github.microsoft/playwright-mcp',
+    name: 'Playwright',
+    description: 'Браузерная автоматизация и скриншоты через Playwright (официальный MCP).',
+    version: 'latest',
+    kind: 'npm',
+    command: 'npx',
+    args: ['-y', '@playwright/mcp@latest'],
+    url: null,
+    requires: ['node'],
+    status: 'active',
+    publishedAt: null
+  }
+];
+
 function cacheRead() {
   try {
     const c = readJson(CACHE_FILE, null);
@@ -146,7 +194,14 @@ async function fetchCatalog({ search, limit, refresh, sort } = {}) {
       if (!prev || (it.publishedAt || '') > (prev.publishedAt || '')) byId.set(it.id, it);
     }
     items = Array.from(byId.values());
+    // merge curated featured (dedupe by id, featured first)
+    const _featIds = new Set(FEATURED.map(f => f.id));
+    items = FEATURED.concat(items.filter(it => !_featIds.has(it.id)));
     if (!search) { cacheWrite(items); }
+  }
+  if (useCache) {
+    const _featIds2 = new Set(FEATURED.map(f => f.id));
+    items = FEATURED.concat((items || []).filter(it => !_featIds2.has(it.id)));
   }
   // filter by search client-side too (registry search is fuzzy)
   if (search) items = items.filter(x => (x.name + ' ' + x.description + ' ' + x.registryId).toLowerCase().includes(String(search).toLowerCase()));
@@ -176,8 +231,13 @@ function uniqueId(base, existing) {
 async function install(server, accounts) {
   const list = (accounts && accounts.length ? accounts : AGENT_IDS).filter(a => AGENT_IDS.includes(a));
   if (!list.length) throw new Error('Укажи хотя бы один аккаунт');
-  // collect existing ids across accounts
-  const existing = new Set((mcp.DEFAULTS || []).map(d => d.id));
+  const builtinIds = new Set((mcp.DEFAULTS || []).map(d => d.id));
+  // If the server matches a built-in MCP, just ensure it is applied (no duplicate custom entry).
+  if (builtinIds.has(server.id)) {
+    try { mcp.apply([server.id], list); } catch (e) { log.warn('mcp-store apply builtin ' + server.id + ': ' + e.message); }
+    return { ok: true, entry: { id: server.id, name: server.name || server.id, accounts: list }, accounts: list };
+  }
+  const existing = new Set(builtinIds);
   let id = uniqueId(server.id, existing);
   const entry = {
     id,
