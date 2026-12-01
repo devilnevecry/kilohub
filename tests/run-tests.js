@@ -182,9 +182,8 @@ async function main() {
     check('config: запрет чтения profiles', denied('profiles'), JSON.stringify(readRules));
     check('config: запрет чтения data', denied('data'), JSON.stringify(readRules));
   }
-  check('config: кастомный агент reviewer', !!(cfg.agent && cfg.agent.reviewer));
-  check('config: агент conductor (роль orchestrator)', !!(cfg.agent && cfg.agent.conductor), JSON.stringify(Object.keys(cfg.agent || {})));
-  check('config: встроенный orchestrator не переопределён', !cfg.agent.orchestrator);
+  check('config: собственные агенты Kilohub не добавлены', !(cfg.agent && (cfg.agent.conductor || cfg.agent.reviewer || cfg.agent.tester || cfg.agent.docs || cfg.agent.architect || cfg.agent.fast)));
+  check('config: встроенный orchestrator не переопределён', !cfg.agent || !cfg.agent.orchestrator);
   const cfgText = fs.readFileSync(cfgPath, 'utf8');
   check('config без токена', !cfgText.includes(token));
   const agentsMd = fs.readFileSync(path.join(HOME, 'profiles', 'account1', 'config', 'kilo', 'AGENTS.md'), 'utf8');
