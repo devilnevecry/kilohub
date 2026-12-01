@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-/* Orrery 1.0.0 smoke: real-Kilo scenario.
+/* Kilohub 1.0.0 smoke: real-Kilo scenario.
  * - checks Kilo CLI availability
- * - starts Orrery
+ * - starts Kilohub
  * - runs the `conductor` (orchestrator) with a short task
  * - verifies conductor -> hub_delegate -> children delegation flow
  * - verifies an agent is refused when reading profiles/ and data/ (denial in

@@ -1,4 +1,4 @@
-' Orrery one-click launcher (Windows, no console window)
+' Kilohub one-click launcher (Windows, no console window)
 ' bin/launch.js handles: second instance, real port, health check, browser.
 Set WshShell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Orrery installer for macOS (double-click .command)
+# Kilohub installer for macOS (double-click .command)
 cd "$(dirname "$0")" || exit 1
 node app/bin/install.js "$@"
 status=$?

@@ -22,7 +22,7 @@ _smoke-*
 !.env.example
 
 # local overrides
-Orrery/app/config/local.json
+app/config/local.json
 
 # build and test artifacts
 node_modules/
@@ -37,11 +37,11 @@ test-results/
 Thumbs.db
 
 # screenshots: keep only 2-3 selected files, ignore the rest of docs/qa
-Orrery/docs/qa/*
-!Orrery/docs/qa/after/
-Orrery/docs/qa/after/*
-!Orrery/docs/qa/after/after-dark-1440.png
-!Orrery/docs/qa/after/after-light-1440.png
-!Orrery/docs/qa/after4/
-Orrery/docs/qa/after4/*
-!Orrery/docs/qa/after4/after4-dark-1440.png
+docs/qa/*
+!docs/qa/after/
+docs/qa/after/*
+!docs/qa/after/after-dark-1440.png
+!docs/qa/after/after-light-1440.png
+!docs/qa/after4/
+docs/qa/after4/*
+!docs/qa/after4/after4-dark-1440.png
