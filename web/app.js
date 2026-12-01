@@ -1161,6 +1161,82 @@
     await refreshMcpModal();
   }
 
+  async function openStoreModal() {
+    state.storeAccounts = new Set(ACCOUNTS);
+    state.storeSort = state.storeSort || 'name';
+    state.storeSearch = state.storeSearch || '';
+    openModal({ kind: 'store', title: 'Магазин MCP (онлайн)', subtitle: 'Каталог официального реестра MCP. Установка на выбранные аккаунты.', body: '<div id="storeBody" class="empty">Загрузка каталога…</div>' });
+    await refreshStoreModal();
+  }
+
+  async function refreshStoreModal() {
+    if ($('#modalRoot').hidden) return;
+    const holder = $('#storeBody');
+    if (!holder) return;
+    holder.textContent = 'Загрузка каталога…';
+    let data;
+    try {
+      const params = new URLSearchParams({ sort: state.storeSort, limit: '80' });
+      if (state.storeSearch) params.set('search', state.storeSearch);
+      data = await api('/api/mcp/store?' + params.toString());
+    } catch (e) { holder.textContent = e.message; return; }
+    const items = (data.items || []).slice().sort((a, b) => {
+      if (state.storeSort === 'newest') return (b.publishedAt || '').localeCompare(a.publishedAt || '');
+      if (state.storeSort === 'type') return a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name);
+    });
+    const filtered = state.storeSearch ? items.filter(x => (x.name + ' ' + x.description + ' ' + x.registryId).toLowerCase().includes(state.storeSearch.toLowerCase())) : items;
+    const rows = filtered.map(s => `<div class="mcp-row" data-store-row="${esc(s.id)}">
+      <div style="min-width:0">
+        <div class="mcp-name">${esc(s.name)} <span class="chip">${esc(s.kind)}</span>${s.version ? '<span class="chip">v' + esc(s.version) + '</span>' : ''}</div>
+        <div class="mcp-desc">${esc(s.description || '')}</div>
+        <div class="mcp-cmd" title="${esc(s.url || (s.command || []).join(' '))}">${esc(s.url || (s.command || []).join(' '))}</div>
+      </div>
+      <div class="mcp-actions">
+        <button class="btn small primary" data-store-install="${esc(s.registryId)}">Установить</button>
+      </div>
+    </div>`).join('');
+    holder.className = '';
+    holder.innerHTML = `
+      <div class="mcp-account" style="gap:8px;flex-wrap:wrap">
+        <label class="field" style="flex:1;min-width:200px"><span>Поиск</span><input id="storeSearch" value="${esc(state.storeSearch)}" placeholder="github, filesystem, fetch…"></label>
+        <label class="field"><span>Сортировка</span><select id="storeSort">
+          <option value="name" ${state.storeSort==='name'?'selected':''}>По имени</option>
+          <option value="newest" ${state.storeSort==='newest'?'selected':''}>Новые</option>
+          <option value="type" ${state.storeSort==='type'?'selected':''}>По типу</option>
+        </select></label>
+      </div>
+      <div class="section-label">Аккаунты для установки</div>
+      <div class="targets" id="storeAccounts">${ACCOUNTS.map(a => `<button class="seg ${state.storeAccounts.has(a) ? 'active' : ''}" data-sacc="${a}">${a.replace('account', 'A')}</button>`).join('')}</div>
+      <div class="section-label">Каталог (${filtered.length})</div>
+      <div class="mcp-list">${rows || '<div class="empty">Ничего не найдено</div>'}</div>
+      <div class="hint" style="margin-top:8px">Источник: официальный реестр MCP (registry.modelcontextprotocol.io). Установка добавляет сервер в выбранные профили.</div>`;
+    const searchEl = $('#storeSearch');
+    if (searchEl) searchEl.addEventListener('input', (e) => { state.storeSearch = e.target.value; });
+    searchEl && searchEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') refreshStoreModal(); });
+    const sortEl = $('#storeSort');
+    if (sortEl) sortEl.addEventListener('change', (e) => { state.storeSort = e.target.value; refreshStoreModal(); });
+    $$('[data-sacc]').forEach(btn => btn.addEventListener('click', () => {
+      const a = btn.dataset.sacc;
+      if (state.storeAccounts.has(a)) state.storeAccounts.delete(a); else state.storeAccounts.add(a);
+      btn.classList.toggle('active', state.storeAccounts.has(a));
+    }));
+    $$('[data-store-install]').forEach(btn => btn.addEventListener('click', async () => {
+      const regId = btn.dataset.storeInstall;
+      const server = (data.items || []).find(x => x.registryId === regId);
+      const accounts = Array.from(state.storeAccounts);
+      if (!accounts.length) return toast('Выбери аккаунты', 'warn');
+      if (!server) return toast('Сервер не найден', 'bad');
+      btn.disabled = true; btn.textContent = '…';
+      try {
+        const r = await api('/api/mcp/store/install', { method: 'POST', body: { server, accounts } });
+        toast((r.ok ? 'Установлено: ' : 'Ошибка: ') + (server.name || server.id) + ' → ' + (r.accounts || []).join(', '), r.ok ? 'ok' : 'bad');
+        await refresh();
+      } catch (e) { toast(e.message, 'bad'); }
+      btn.disabled = false; btn.textContent = 'Установить';
+    }));
+  }
+
   async function refreshMcpModal() {
     if ($('#modalRoot').hidden) return;
     let data;
@@ -1203,7 +1279,10 @@
         <label class="field full"><span>URL (удалённый, вместо команды)</span><input id="cmUrl" placeholder="https://example.com/mcp"></label>
         <label class="field full"><span>Описание</span><input id="cmDesc" placeholder="Что умеет сервер"></label>
       </div>
-      <div style="margin-top:8px"><button class="btn" id="cmAdd">Добавить сервер</button></div>`;
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="cmAdd">Добавить сервер</button>
+        <button class="btn primary" id="mcpOpenStore">Магазин MCP (онлайн)</button>
+      </div>`;
     const holder = $('#mcpBody');
     if (!holder) return;
     holder.className = '';
@@ -1264,6 +1343,8 @@
       try { await api('/api/mcp/custom', { method: 'POST', body }); toast('Сервер добавлен', 'ok'); await refreshMcpModal(); }
       catch (e) { toast(e.message, 'bad'); }
     });
+    const openStoreBtn = $('#mcpOpenStore');
+    if (openStoreBtn) openStoreBtn.addEventListener('click', () => openStoreModal());
   }
 
   // eslint-disable-next-line no-unused-vars -- called from the quota modal action handler below
