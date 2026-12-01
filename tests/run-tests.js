@@ -1481,8 +1481,8 @@ async function main() {
       check('installer: проект account1 создан', fs.existsSync(path.join(instHome, 'projects', 'account1')));
 
       runInstall(['-n', '3', '-y', '--skip-kilo']);
-      check('installer: шиммы kilo/kilo1..kilo3', ['kilo', 'kilo1', 'kilo2', 'kilo3'].every(n => fs.existsSync(path.join(instBin, n))) &&
-        !fs.existsSync(path.join(instBin, 'kilo4')));
+      check('installer: шиммы kilo/kilo1..kilo3', ['kilo', 'kilo1', 'kilo2', 'kilo3'].every(n => fs.existsSync(path.join(instBin, process.platform === 'win32' ? n + '.bat' : n))) &&
+        !fs.existsSync(path.join(instBin, process.platform === 'win32' ? 'kilo4.bat' : 'kilo4')));
 
       runInstall(['-n', '5', '-y', '--skip-kilo', '--no-cli']);
       check('installer: добавлены account4/account5', fs.existsSync(path.join(instHome, 'profiles', 'account5')) && Object.keys(readAgents()).length === 5);
