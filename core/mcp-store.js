@@ -234,7 +234,7 @@ async function install(server, accounts) {
   const builtinIds = new Set((mcp.DEFAULTS || []).map(d => d.id));
   // If the server matches a built-in MCP, just ensure it is applied (no duplicate custom entry).
   if (builtinIds.has(server.id)) {
-    try { mcp.apply([server.id], list); } catch (e) { log.warn('mcp-store apply builtin ' + server.id + ': ' + e.message); }
+    try { mcp.apply([server.id].concat(mcp.selectedFor ? mcp.selectedFor(list[0]) : []), list); } catch (e) { log.warn('mcp-store apply builtin ' + server.id + ': ' + e.message); }
     return { ok: true, entry: { id: server.id, name: server.name || server.id, accounts: list }, accounts: list };
   }
   const existing = new Set(builtinIds);
