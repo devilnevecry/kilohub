@@ -2,7 +2,7 @@
 
 Локальный пульт для 5 изолированных аккаунтов Kilo CLI: задачи и TUI, оркестратор
 `conductor` с delegated `hub_*`, квоты, модели, MCP, git-worktree, one-click launcher.
-Режим `orrery run --accounts N` (1–5 или список `1,3,5`) запускает Kilo напрямую без хаба.
+Режим `nk run --accounts N` (1–5 или список `1,3,5`) запускает Kilo напрямую без хаба.
 
 Подробности — [CHANGELOG.md](../CHANGELOG.md). Репозиторий приватный, пакет в npm не публикуется.
 

@@ -32,10 +32,10 @@ function masterKeyPath() {
   if (process.env.NK_MASTER_KEY_FILE) return path.resolve(process.env.NK_MASTER_KEY_FILE);
   if (process.env.NK_HOME) return path.join(path.resolve(process.env.NK_HOME), '.master-key');
   const dir = process.platform === 'win32'
-    ? path.join(process.env.APPDATA || process.env.USERPROFILE || '.', 'orrery')
+    ? path.join(process.env.APPDATA || process.env.USERPROFILE || '.', 'Kilohub')
     : process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Library', 'Application Support', 'orrery')
-      : path.join(os.homedir(), '.config', 'orrery');
+      ? path.join(os.homedir(), 'Library', 'Application Support', 'Kilohub')
+      : path.join(os.homedir(), '.config', 'Kilohub');
   return path.join(dir, '.master-key');
 }
 

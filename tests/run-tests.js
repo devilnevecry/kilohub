@@ -1,5 +1,5 @@
 'use strict';
-/* NEWkilo — интеграционные тесты на фейковом Kilo. Запуск: npm test */
+/* Kilohub — интеграционные тесты на фейковом Kilo. Запуск: npm test */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -124,7 +124,7 @@ async function taskWait(id, ms) {
 }
 
 async function main() {
-  console.log('NEWkilo tests · HOME=' + HOME + ' · port=' + PORT);
+  console.log('Kilohub tests · HOME=' + HOME + ' · port=' + PORT);
   try { fs.rmSync(HOME, { recursive: true, force: true }); } catch {}
   fs.mkdirSync(HOME, { recursive: true });
   setControl('ok');
@@ -190,7 +190,7 @@ async function main() {
   const agentsMd = fs.readFileSync(path.join(HOME, 'profiles', 'account1', 'config', 'kilo', 'AGENTS.md'), 'utf8');
   check('AGENTS.md содержит hub_delegate', agentsMd.includes('hub_delegate'));
   check('git test account1 ok', sync.data.git.account1.ok, JSON.stringify(sync.data.git.account1));
-  check('git identity = Kilo account1', sync.data.git.account1.name === 'Kilo account1' && sync.data.git.account1.email === 'account1@newkilo.local');
+  check('git identity = Kilo account1', sync.data.git.account1.name === 'Kilo account1' && sync.data.git.account1.email === 'account1@kilohub.local');
 
   section('3. Модели и пресеты');
   const cat = await api('GET', '/api/models');
@@ -616,7 +616,7 @@ async function main() {
 
   section('14b. Провайдеры выключены по умолчанию');
   {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-providers-off-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-providers-off-'));
     try {
       fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
       fs.writeFileSync(path.join(tmp, 'data', 'providers.json'), JSON.stringify({
@@ -905,10 +905,10 @@ async function main() {
 
   section('20. Изоляция прав при другом имени каталога проекта');
   {
-    // Simulate a clean checkout copied to a directory that is NOT named NEWkilo.
+    // Simulate a clean checkout copied to a directory that is NOT named Kilohub.
     // The generated permission rules must still deny profiles/ and data/.
-    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-x-'));
-    const proj = path.join(tmpBase, 'orrery-x');
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-x-'));
+    const proj = path.join(tmpBase, 'kilohub-x');
     try {
       fs.mkdirSync(proj, { recursive: true });
       fs.cpSync(path.join(ROOT, 'core'), path.join(proj, 'core'), { recursive: true });
@@ -1062,7 +1062,7 @@ async function main() {
       'SOFTWARE.',
       ''
     ].join('\n');
-    const gateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-gate-'));
+    const gateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-gate-'));
     const fixture = (name, license, licenseField) => {
       const dir = path.join(gateRoot, name);
       fs.mkdirSync(dir, { recursive: true });
@@ -1115,7 +1115,7 @@ async function main() {
   // Run tests/smoke.js against a fake-backed isolated HOME and verify that the
   // _smoke-canary* files are gone after the run (finally cleanup, even on failure/Ctrl+C).
   {
-    const smokeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-smoke-home-'));
+    const smokeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-smoke-home-'));
     const smokeChild = spawn(process.execPath, [path.join(ROOT, 'tests', 'smoke.js')], {
       cwd: ROOT,
       env: {
@@ -1329,7 +1329,7 @@ async function main() {
 
   section('29. Offline setup: MCP и модели без сервера');
 
-  const offHome = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-offline-'));
+  const offHome = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-offline-'));
   const offEnv = { ...process.env, NK_HOME: offHome, NK_FAKE_KILO: '1', NK_FAKE_MODELS: '1', NK_NO_TERMINAL: '1' };
   const runSetup = (args) => execFileSync(process.execPath, [path.join(ROOT, 'bin', 'setup.js'), ...args],
     { cwd: ROOT, env: offEnv, encoding: 'utf8', timeout: 120000 });
@@ -1389,13 +1389,13 @@ async function main() {
     if (!DatabaseSync) {
       console.log('  - skip: node:sqlite недоступен на этой версии Node');
     } else {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-kilo-db-'));
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-kilo-db-'));
       try {
-        const root = path.join(tmp, 'NEWkilo');
+        const root = path.join(tmp, 'Kilohub');
         const worktree = path.join(root, 'worktrees', 'account1', 't-9');
         fs.mkdirSync(worktree, { recursive: true });
         const dbPath = path.join(tmp, 'kilo.db');
-        const oldRoot = 'C:/Users/dev/Documents/GitHub/NEWkilo';
+        const oldRoot = 'C:/Users/dev/Documents/GitHub/Kilohub';
         const db = new DatabaseSync(dbPath);
         db.exec('CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL, sandboxes TEXT NOT NULL, time_updated INTEGER); ' +
           'CREATE TABLE project_directory (project_id TEXT NOT NULL, directory TEXT NOT NULL, type TEXT, strategy TEXT, time_created INTEGER NOT NULL, PRIMARY KEY (project_id, directory));');
@@ -1429,7 +1429,7 @@ async function main() {
 
   section('31. Portability: копия под другим именем');
 
-  const mvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-moved-'));
+  const mvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-moved-'));
   const copyDir = path.join(mvRoot, 'TOTALLY-OTHER-FOLDER');
   try {
     const skip = new Set(['node_modules', 'data', 'profiles', 'projects', 'worktrees', 'test-results', '.git']);
@@ -1457,7 +1457,7 @@ async function main() {
 
   section('32. Установщик и настраиваемое число аккаунтов');
   {
-    const instRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-install-'));
+    const instRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-install-'));
     const instHome = path.join(instRoot, 'home');
     const instBin = path.join(instRoot, 'bin');
     const instEnv = {
@@ -1496,7 +1496,7 @@ async function main() {
       // Cross-OS state migration (data/state.json, not only kilo.db).
       const stateFile = path.join(instHome, 'data', 'state.json');
       const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      raw.agents.account1.project = 'C:/Users/dev/GitHub/NEWkilo/projects/account1';
+      raw.agents.account1.project = 'C:/Users/dev/GitHub/Kilohub/projects/account1';
       fs.writeFileSync(stateFile, JSON.stringify(raw), 'utf8');
       const migrated = execFileSync(process.execPath, ['-e', "const S=require('./core/state'); const s=S.load(); console.log(s.agents.account1.project)"],
         { cwd: ROOT, env: { ...instEnv, NK_ACCOUNTS: '2' }, encoding: 'utf8', timeout: 30000 }).trim();
