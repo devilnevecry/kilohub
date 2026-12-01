@@ -310,6 +310,106 @@ async function cmdGit(flags, rest) {
   console.log(JSON.stringify(r, null, 2));
 }
 
+async function cmdStore(flags) {
+  const store = require('../core/mcp-store');
+  const readline = require('readline');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const ask = (q) => new Promise(res => rl.question(q, a => res(String(a || '').trim())));
+  try {
+    const type = (flags.type || 'mcp').toLowerCase();
+    if (type === 'plugins') {
+      const extras = store.extras();
+      console.log(C.b + 'Дополнения (Kilo plugins):' + C.x);
+      extras.forEach((e, i) => console.log('  ' + (i + 1) + ') ' + e.name + ' — ' + e.description + ' [' + e.module + ']'));
+      if (!extras.length) { console.log(C.d + 'Список пуст.' + C.x); return; }
+      const sel = await ask('Номера через запятую (или "all", Enter — отмена): ');
+      if (!sel) return;
+      const idxs = sel.toLowerCase() === 'all' ? extras.map((_, i) => i) : sel.split(',').map(s => parseInt(s.trim(), 10) - 1).filter(n => n >= 0 && n < extras.length);
+      const accounts = flags.accounts ? parseAccounts(flags.accounts) : null;
+      const acctList = accounts && accounts.length ? accounts : (await (async () => {
+        const a = await ask('На какие аккаунты? (all / 1,2,3): ');
+        return parseAccounts(a || 'all');
+      })());
+      for (const i of idxs) {
+        const e = extras[i];
+        console.log(C.b + 'Установка ' + e.name + '…' + C.x);
+        const kiloBin = require('../core/paths').findKiloBin ? require('../core/paths').findKiloBin() : null;
+        const { spawnSync } = require('child_process');
+        const bin = kiloBin || 'kilo';
+        const r = spawnSync(bin, ['plugin', e.module, '-g'], { stdio: 'inherit', env: process.env });
+        console.log(r.status === 0 ? (C.g + 'Готово: ' + e.name + C.x) : (C.r + 'Ошибка установки ' + e.name + C.x));
+      }
+      console.log(C.d + 'Аккаунты: ' + acctList.join(', ') + C.x);
+      return;
+    }
+
+    const accounts = flags.accounts ? parseAccounts(flags.accounts) : null;
+    const acctList = accounts && accounts.length ? accounts : null;
+
+    console.log(C.b + 'Загрузка каталога MCP…' + C.x);
+    const cat = await store.fetchCatalog({ search: flags.search || '', sort: flags.sort || 'name', refresh: !!flags.refresh, limit: parseInt(flags.limit || '60', 10) });
+    console.log('Найдено: ' + cat.items.length + (cat.cached ? ' (из кэша)' : '') + ' · сортировка: ' + (flags.sort || 'name'));
+
+    let items = cat.items;
+    if (flags.search) items = store.filterItems(items, flags.search);
+
+    if (flags.ids) {
+      const wanted = String(flags.ids).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const chosen = items.filter(s => wanted.includes(s.id.toLowerCase()) || wanted.includes(s.name.toLowerCase()));
+      if (!chosen.length) { console.log(C.r + 'Ничего не найдено по ids.' + C.x); return; }
+      const accts = acctList || parseAccounts(await ask('На какие аккаунты? (all / 1,2,3): ') || 'all');
+      for (const s of chosen) {
+        const r = await store.install(s, accts);
+        console.log((r.ok ? C.g : C.r) + (r.ok ? 'Установлено' : 'Ошибка') + ': ' + s.name + ' → ' + (r.accounts || []).join(', ') + C.x);
+      }
+      return;
+    }
+
+    if (flags.yes) {
+      console.log(C.d + 'Режим --yes без --ids: показываю список. Используй --ids для неинтерактивной установки.' + C.x);
+    }
+
+    // interactive list
+    const pageSize = 20;
+    let page = 0;
+    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    while (true) {
+      const start = page * pageSize;
+      const slice = items.slice(start, start + pageSize);
+      console.log('');
+      console.log(C.b + 'Магазин MCP — страница ' + (page + 1) + '/' + totalPages + C.x);
+      slice.forEach((s, i) => {
+        const n = start + i + 1;
+        console.log('  ' + String(n).padStart(3) + ') ' + C.b + s.name + C.x + '  [' + s.kind + ']' + (s.version ? ' v' + s.version : ''));
+        console.log('       ' + (s.description || '').slice(0, 90));
+      });
+      console.log('');
+      const ans = await ask('Номера через запятую, "n"/"p" страницы, "s" поиск, "q" выход: ');
+      if (!ans || ans.toLowerCase() === 'q') break;
+      if (ans.toLowerCase() === 'n') { if (page < totalPages - 1) page++; continue; }
+      if (ans.toLowerCase() === 'p') { if (page > 0) page--; continue; }
+      if (ans.toLowerCase() === 's') {
+        const q = await ask('Поиск: ');
+        items = store.filterItems(cat.items, q);
+        page = 0;
+        console.log('Найдено: ' + items.length);
+        continue;
+      }
+      const nums = ans.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n >= 1 && n <= items.length);
+      if (!nums.length) { console.log(C.y + 'Ничего не выбрано.' + C.x); continue; }
+      const chosen = nums.map(n => items[n - 1]);
+      const acctsInput = await ask('На какие аккаунты? (all / 1,2,3): ');
+      const accts = parseAccounts(acctsInput || 'all');
+      for (const s of chosen) {
+        const r = await store.install(s, accts);
+        console.log((r.ok ? C.g : C.r) + (r.ok ? 'Установлено' : 'Ошибка') + ': ' + s.name + ' → ' + (r.accounts || []).join(', ') + C.x);
+      }
+    }
+  } finally {
+    rl.close();
+  }
+}
+
 function help() {
   console.log(`Kilohub CLI
 
@@ -336,6 +436,10 @@ function help() {
   nk mcp install uv|playwright
   nk mcp add <id> --command "npx -y пакет" [--url URL]
   nk mcp remove <id>
+
+  nk store [--accounts all|1,2] [--search текст] [--sort name|newest|type]
+           [--limit N] [--refresh] [--ids id1,id2] [--yes] [--type mcp|plugins]
+           интерактивный магазин MCP (и дополнений) с установкой на аккаунты
 
   nk quota <account> [--limit 200] [--reset 0] [--offset N] [--adjust N]
                      [--calibrate остаток] [--reset-counter] [--clear]
@@ -378,6 +482,7 @@ async function main() {
   if (cmd === 'open') return cmdOpen(rest[0]);
   if (cmd === 'models') return cmdModels(flags);
   if (cmd === 'mcp') return cmdMcp(flags, rest);
+  if (cmd === 'store' || cmd === 'mcp-store') return cmdStore(flags);
   if (cmd === 'quota') return cmdQuota(flags, rest);
   if (cmd === 'sync') return cmdSync();
   if (cmd === 'git') return cmdGit(flags, rest);
