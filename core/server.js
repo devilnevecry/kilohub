@@ -411,6 +411,23 @@ async function handleApi(req, res, url, body) {
     mcp.removeCustom(id, scope);
     return json(res, 200, { ok: true });
   }
+  if (p === '/api/mcp/store' && method === 'GET') {
+    const store = require('./mcp-store');
+    const search = url.searchParams.get('search') || '';
+    const sort = url.searchParams.get('sort') || 'name';
+    const refresh = url.searchParams.get('refresh') === '1';
+    const limit = parseInt(url.searchParams.get('limit') || '100', 10);
+    const out = await store.fetchCatalog({ search, sort, refresh, limit });
+    return json(res, 200, { ok: true, ...out, extras: store.extras() });
+  }
+  if (p === '/api/mcp/store/install' && method === 'POST') {
+    const store = require('./mcp-store');
+    const server = body.server;
+    const accounts = body.accounts || [];
+    if (!server) return json(res, 400, { ok: false, error: 'server required' });
+    const r = await store.install(server, accounts);
+    return json(res, 200, r);
+  }
 
   // --- Providers API ---
   // Feature is disabled in 1.0.0 unless NK_ENABLE_PROVIDERS=1. Close the whole
