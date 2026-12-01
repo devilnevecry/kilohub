@@ -17,11 +17,10 @@ jobs:
           node-version: 22
       - name: Release checks
         run: npm run check:release
-        working-directory: Orrery/app
       - name: Build archive from git tree
         shell: bash
         run: |
-          NAME="orrery-${GITHUB_REF_NAME}"
+          NAME="kilohub-${GITHUB_REF_NAME}"
           case "$RUNNER_OS" in
             Windows) ARCHIVE="${NAME}-windows.zip"; git archive --format=zip --prefix="${NAME}/" -o "$ARCHIVE" HEAD ;;
             macOS)   ARCHIVE="${NAME}-macos.tar.gz"; git archive --format=tar.gz --prefix="${NAME}/" -o "$ARCHIVE" HEAD ;;
@@ -58,4 +57,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: orrery-${{ github.ref_name }}-${{ matrix.os }}
-          path: orrery-*
+          path: kilohub-*

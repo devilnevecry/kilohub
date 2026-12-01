@@ -834,7 +834,7 @@ async function main() {
   check('which/where по платформе', allSources.includes("process.platform === 'win32' ? 'where' : 'which'"));
   check('открытие браузера: open на macOS', allSources.includes("cmd = 'open'") && allSources.includes("cmd = 'xdg-open'"));
   check('терминал: POSIX .sh ветка', fs.readFileSync(path.join(ROOT, 'core', 'terminal.js'), 'utf8').includes("ext: '.sh'"));
-  check('CI: npm ci и все JS', fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('npm ci') && fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('Orrery/app'));
+  check('CI: npm ci и все JS', fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('npm ci') && fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('find core bin tests web mcp'));
   {
     const term = require('../core/terminal.js');
     const built = term.buildScript('account1', {});
