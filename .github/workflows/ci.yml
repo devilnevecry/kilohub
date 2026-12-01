@@ -13,9 +13,6 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
         node-version: [22]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: Orrery/app
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,9 +37,6 @@ jobs:
 
   ui:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: Orrery/app
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -65,7 +59,7 @@ jobs:
           node-version: 22
       - name: Build Linux archive from git tree
         run: |
-          NAME="orrery-${GITHUB_REF_NAME}"
+          NAME="kilohub-${GITHUB_REF_NAME}"
           git archive --format=tar.gz --prefix="${NAME}/" -o /tmp/"${NAME}"-linux.tar.gz HEAD
           mkdir -p /tmp/orrery-extract && tar -xzf /tmp/"${NAME}"-linux.tar.gz -C /tmp/orrery-extract
           echo "ARCHIVE_DIR=/tmp/orrery-extract/${NAME}" >> "$GITHUB_ENV"
