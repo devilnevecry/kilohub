@@ -2,7 +2,7 @@
   "name": "orrery",
   "version": "1.0.0",
   "private": true,
-  "description": "Orrery — локальный пульт управления несколькими аккаунтами Kilo CLI",
+  "description": "Kilohub — локальный пульт управления несколькими аккаунтами Kilo CLI",
   "license": "MIT",
   "repository": {
     "type": "git",

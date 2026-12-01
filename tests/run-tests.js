@@ -1041,7 +1041,7 @@ async function main() {
     const MIT_OK = [
       'MIT License',
       '',
-      'Copyright (c) 2026 Orrery contributors',
+      'Copyright (c) 2026 Kilohub contributors',
       '',
       'Permission is hereby granted, free of charge, to any person obtaining a copy',
       'of this software and associated documentation files (the "Software"), to deal',
@@ -1085,19 +1085,19 @@ async function main() {
       const ok = runGate(fixture('ok', MIT_OK));
       check('гейт: корректный MIT проходит', ok.code === 0, ok.out.trim());
 
-      const latinSquare = runGate(fixture('latin-square', MIT_OK.replace('Orrery contributors', '[YOUR NAME]')));
+      const latinSquare = runGate(fixture('latin-square', MIT_OK.replace('Kilohub contributors', '[YOUR NAME]')));
       check('гейт: [YOUR NAME] отклонён', latinSquare.code === 1 && /скобк|плейсхолдер/i.test(latinSquare.out), latinSquare.out.trim());
 
-      const cyrSquare = runGate(fixture('cyr-square', MIT_OK.replace('Orrery contributors', '[ВПИШИ ИМЯ]')));
+      const cyrSquare = runGate(fixture('cyr-square', MIT_OK.replace('Kilohub contributors', '[ВПИШИ ИМЯ]')));
       check('гейт: [ВПИШИ ИМЯ] отклонён', cyrSquare.code === 1 && /скобк|плейсхолдер/i.test(cyrSquare.out), cyrSquare.out.trim());
 
-      const angle = runGate(fixture('angle', MIT_OK.replace('Orrery contributors', '<AUTHOR>')));
+      const angle = runGate(fixture('angle', MIT_OK.replace('Kilohub contributors', '<AUTHOR>')));
       check('гейт: <AUTHOR> отклонён', angle.code === 1 && /скобк/i.test(angle.out), angle.out.trim());
 
-      const todo = runGate(fixture('todo', MIT_OK.replace('Orrery contributors', 'TODO TBD')));
+      const todo = runGate(fixture('todo', MIT_OK.replace('Kilohub contributors', 'TODO TBD')));
       check('гейт: TODO отклонён', todo.code === 1 && /TODO/i.test(todo.out), todo.out.trim());
 
-      const noHolder = runGate(fixture('no-holder', MIT_OK.replace(/Copyright \(c\) 2026 Orrery contributors\n/, '')));
+      const noHolder = runGate(fixture('no-holder', MIT_OK.replace(/Copyright \(c\) 2026 Kilohub contributors\n/, '')));
       check('гейт: без строки Copyright отклонён', noHolder.code === 1 && /Copyright/i.test(noHolder.out), noHolder.out.trim());
 
       const truncated = runGate(fixture('truncated', MIT_OK.replace('Permission is hereby granted, free of charge, to any person obtaining a copy\n', '')));

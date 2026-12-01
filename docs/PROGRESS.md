@@ -1,4 +1,4 @@
-﻿# Orrery — Progress Log
+﻿# Kilohub — Progress Log
 
 ## Block 0: State and Build
 - git initialized, initial commit created
@@ -99,10 +99,10 @@
 - 2026-12-01 (done): `core/kilo-db.js` чинит не только `kilo.db`, но и `data/state.json` (project агентов, project/worktreeDir/logFile задач) — после переноса с Windows панель больше не смотрит на `C:\...`.
 - 2026-12-01 (verify): установка в чистый `NK_HOME` (3 аккаунта → 5 → 2), повторный запуск сохраняет данные; шиммы добавляются/удаляются по числу аккаунтов. `npm test` и `npm run lint` — см. итоговый прогон.
 
-## Block 11: Реструктуризация в папку Orrery и чистка путей после клонирования
-- 2026-12-01 (done): репо собрано в папку `Orrery/`: `Orrery/app/` (исходники: bin/, core/, mcp/, web/, tests/, scripts/, presets/, package.json; runtime: data/, profiles/, projects/, worktrees/), `Orrery/platform/` (windows/, macos/, linux/, activate.ps1/sh), `Orrery/docs/`, корневые `install.bat` / `install.command` / `install.sh`.
+## Block 11: Реструктуризация в папку Kilohub и чистка путей после клонирования
+- 2026-12-01 (done): репо собрано в папку `Kilohub/`: `Kilohub/app/` (исходники: bin/, core/, mcp/, web/, tests/, scripts/, presets/, package.json; runtime: data/, profiles/, projects/, worktrees/), `Kilohub/platform/` (windows/, macos/, linux/, activate.ps1/sh), `Kilohub/docs/`, корневые `install.bat` / `install.command` / `install.sh`.
 - 2026-12-01 (done): корневые форвардеры переведены на новые пути: `install.command` → `app/bin/install.js`; `install.bat` → `platform\windows\install.bat`; `install.sh` → `platform/$OS/install.sh`; платформенные ярлыки → `$DIR/../../app/bin/...` / `%~dp0..\..\app\bin\...`; launch → `cd $DIR/../../app && node bin/launch.js`.
-- 2026-12-01 (done): `.gitignore` обновлён под `Orrery/docs/qa/*` и `Orrery/app/config/local.json`; CI/release — `working-directory: Orrery/app`; `scripts/check-release.js` определяет ROOT/PKG_ROOT по наличию LICENSE; тесты переведены на `PROJECT`/`REPO`.
-- 2026-12-01 (done): `Orrery/README.md` переписан под новую структуру (Orrery/, app/, platform/, docs/).
+- 2026-12-01 (done): `.gitignore` обновлён под `Kilohub/docs/qa/*` и `Kilohub/app/config/local.json`; CI/release — `working-directory: Kilohub/app`; `scripts/check-release.js` определяет ROOT/PKG_ROOT по наличию LICENSE; тесты переведены на `PROJECT`/`REPO`.
+- 2026-12-01 (done): `Kilohub/README.md` переписан под новую структуру (Kilohub/, app/, platform/, docs/).
 - 2026-12-01 (verify): `node --check` 31/31, `npm run lint` 0 ошибок, `npm run check:release` OK, `npm test` 311/311, чистый git clone → `install.sh`/`install.bat`/`install.command` → 2 аккаунта → всё создаётся.
 
