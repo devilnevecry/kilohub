@@ -1,12 +1,12 @@
 {
-  "name": "orrery",
+  "name": "kilohub",
   "version": "1.0.0",
   "private": true,
   "description": "Kilohub — локальный пульт управления несколькими аккаунтами Kilo CLI",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/devilnevecry/orrery"
+    "url": "https://github.com/devilnevecry/kilohub"
   },
   "main": "core/server.js",
   "scripts": {

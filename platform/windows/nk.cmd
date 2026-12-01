@@ -1,2 +1,2 @@
 @echo off
-node "%~dp0..\..\app\bin\nk.js" %*
+node "%~dp0..\bin\nk.js" %*

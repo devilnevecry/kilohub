@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0..\..\app"
+cd /d "%~dp0..\.."
 title Kilohub - launch
 where node >nul 2>nul
 if errorlevel 1 (

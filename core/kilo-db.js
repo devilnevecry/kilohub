@@ -52,7 +52,7 @@ function sameBase(a, b) {
 }
 
 // Find an existing suffix of `p` under `root`:
-//   C:/Users/x/GitHub/NEWkilo/worktrees/account1/t-1 -> <root>/worktrees/account1/t-1
+//   C:/Users/x/GitHub/Kilohub/worktrees/account1/t-1 -> <root>/worktrees/account1/t-1
 function mapStale(p, root) {
   const segs = segmentsOf(p);
   for (let i = 1; i < segs.length; i++) {
@@ -60,7 +60,7 @@ function mapStale(p, root) {
     if (exists(candidate)) return candidate;
   }
   // A project row for the panel root has no relative suffix. Match by folder
-  // name so an old absolute path like C:/.../NEWkilo maps to the current root.
+  // name so an old absolute path like C:/.../Kilohub maps to the current root.
   if (sameBase(p, root)) return root;
   return null;
 }

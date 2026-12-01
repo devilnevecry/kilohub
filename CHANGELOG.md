@@ -6,7 +6,7 @@
 ## [Unreleased]
 
 ### Добавлено
-- Установщик `app/bin/install.js` и ярлыки `Kilohub/install.bat` / `Kilohub/install.command` / `Kilohub/install.sh` (через `platform/<os>/install.sh`): проверяет Node.js 22+ и Kilo CLI, предлагает поставить `@kilocode/cli`, спрашивает число аккаунтов (1..9), создаёт профили/проекты/конфиги и ставит команды `kilo`, `kilo1..kiloN` в PATH. Повторный запуск безопасен.
+- Установщик `bin/install.js` и ярлыки `Kilohub/install.bat` / `Kilohub/install.command` / `Kilohub/install.sh` (через `platform/<os>/install.sh`): проверяет Node.js 22+ и Kilo CLI, предлагает поставить `@kilocode/cli`, спрашивает число аккаунтов (1..9), создаёт профили/проекты/конфиги и ставит команды `kilo`, `kilo1..kiloN` в PATH. Повторный запуск безопасен.
 - Число аккаунтов стало настраиваемым (`data/accounts.json`), все модули, CLI и панель читают его вместо жёстких `account1..5`. `NK_ACCOUNTS` переопределяет значение для тестов.
 - MCP настраиваются отдельно для каждого аккаунта: реестр в `profiles/<account>/config/kilo/mcp-registry.json`, переопределение встроенных серверов через `--override`, миграция старого общего реестра командой `mcp migrate-shared`.
 - Платформенные ярлыки вынесены в `platform/windows/`, `platform/macos/`, `platform/linux/`; корневые файлы (`install.*`, `launch.*`, `kilo*`, `start.*`, `stop.*`, `run.*`, `setup.*`, `activate.*`) — совместимые форвардеры. `activate.ps1` / `activate.sh` добавляют ярлыки в PATH текущей сессии без сохранения абсолютных путей.
@@ -39,7 +39,7 @@
 - Telegram-уведомления: 5 событий, агрегация 30 с со счётчиком, ретраи с `retry_after`,
   маскирование секретов в API, импорт из `kilo-hub/.env`. Экспериментальная фича: проверена на тестовом стенде, не на реальном Telegram.
 - Launcher в один клик для Windows/macOS/Linux, один экземпляр, фактический порт.
-- Режим `orrery run --accounts N`: прямой запуск Kilo CLI по аккаунтам (1–5, имена `account1..account5` или список вида `1,3,5`) без хаба/оркестратора, per-account порт/pid/token, проверка авторизации, stagger, backoff, graceful stop.
+- Режим `nk run --accounts N`: прямой запуск Kilo CLI по аккаунтам (1–5, имена `account1..account5` или список вида `1,3,5`) без хаба/оркестратора, per-account порт/pid/token, проверка авторизации, stagger, backoff, graceful stop.
 - Офлайн-настройка `setup.bat` / `setup.sh` / `node bin/setup.js`: MCP, модели, квоты и синхронизация профилей для всех или выбранных аккаунтов без веб-сервера.
 - Ярлыки `kilo1..kilo5` / `kilo.bat` (Windows) и `kilo1..kilo5.sh` / `kilo.sh` (POSIX): Kilo CLI в текущем каталоге с профилем выбранного аккаунта; общий `kilo` запрашивает номер перед запуском. Установка в PATH — `npm run install:cli`.
 - Провайдеры отключены в 1.0.0: аккаунты работают через Kilo Gateway; для включения в dev — флаг `NK_ENABLE_PROVIDERS=1`.
@@ -70,4 +70,4 @@
 - Провайдеры выключены по умолчанию, Telegram экспериментальный, поиск включается
   явной настройкой `NK_ALLOW_SEARCH_TOOLS=1`.
 
-[1.0.0]: https://github.com/devilnevecry/orrery
+[1.0.0]: https://github.com/devilnevecry/kilohub

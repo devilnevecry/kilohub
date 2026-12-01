@@ -61,8 +61,8 @@ jobs:
         run: |
           NAME="kilohub-${GITHUB_REF_NAME}"
           git archive --format=tar.gz --prefix="${NAME}/" -o /tmp/"${NAME}"-linux.tar.gz HEAD
-          mkdir -p /tmp/orrery-extract && tar -xzf /tmp/"${NAME}"-linux.tar.gz -C /tmp/orrery-extract
-          echo "ARCHIVE_DIR=/tmp/orrery-extract/${NAME}" >> "$GITHUB_ENV"
+          mkdir -p /tmp/kilohub-extract && tar -xzf /tmp/"${NAME}"-linux.tar.gz -C /tmp/kilohub-extract
+          echo "ARCHIVE_DIR=/tmp/kilohub-extract/${NAME}" >> "$GITHUB_ENV"
       - name: npm ci inside archive
         run: |
           cd "$ARCHIVE_DIR"

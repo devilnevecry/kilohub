@@ -127,7 +127,7 @@ async function cmdStatus(_flags) {
   const started = runner.started();
   if (started.length) {
     const rows = runner.status(started);
-    console.log('\n' + C.b + 'CLI-режим (orrery run):' + C.x);
+    console.log('\n' + C.b + 'CLI-режим (nk run):' + C.x);
     for (const r of rows) {
       const col = r.state === 'running' ? C.g : (r.state === 'exited' ? C.r : C.d);
       console.log('  ' + pad(r.agent, 10) + col + pad(r.state, 8) + 'pid=' + (r.pid || '—') + ' port=' + (r.port || '—'));

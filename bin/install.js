@@ -3,8 +3,8 @@
 /*
  * Kilohub installer — the first thing a new user runs after cloning the repo.
  *
- *   node app/bin/install.js            interactive
- *   node app/bin/install.js -n 3 -y    non-interactive, 3 accounts
+ *   node bin/install.js            interactive
+ *   node bin/install.js -n 3 -y    non-interactive, 3 accounts
  *
  * It checks Node and the Kilo CLI, asks how many accounts are needed, creates
  * isolated profiles/projects for every account, writes configs and installs
@@ -54,9 +54,9 @@ function help() {
   console.log([
     'Kilohub installer',
     '',
-    '  node app/bin/install.js                 спросить всё интерактивно',
-    '  node app/bin/install.js -n 3            создать 3 аккаунта',
-    '  node app/bin/install.js -n 3 -y         без вопросов (Kilo ставится автоматически, если нет)',
+    '  node bin/install.js                 спросить всё интерактивно',
+    '  node bin/install.js -n 3            создать 3 аккаунта',
+    '  node bin/install.js -n 3 -y         без вопросов (Kilo ставится автоматически, если нет)',
     '',
     'Параметры:',
     '  -n, --accounts N   сколько аккаунтов (1..' + MAX_ACCOUNTS + ')',

@@ -368,7 +368,7 @@ function start(task) {
   if (kiloAgent) args.push('--agent', kiloAgent);
   if (task.model) args.push('--model', task.model);
   if (task.variant) args.push('--variant', task.variant);
-  args.push('--auto', '--title', task.title || ('NEWkilo ' + task.id));
+  args.push('--auto', '--title', task.title || ('Kilohub ' + task.id));
   const env = agentEnv(agent);
   env.NK_TASK_ID = task.id;
   const child = spawn(process.execPath, args, {

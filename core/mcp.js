@@ -12,7 +12,7 @@ const REGISTRY_FILE = path.join(DIRS.data, 'mcp.json');
 const DEFAULTS = [
   {
     id: 'hub',
-    name: 'NEWkilo Hub',
+    name: 'Kilohub Hub',
     description: 'Управление другими аккаунтами: список, квота, делегирование, ожидание, отмена.',
     type: 'local',
     command: ['node', path.join(__dirname, '..', 'mcp', 'hub-mcp.js')],
@@ -350,7 +350,7 @@ function probeLocal(entry, agent) {
     try {
       child.stdin.write(JSON.stringify({
         jsonrpc: '2.0', id: 1, method: 'initialize',
-        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'newkilo', version: '1.0.0' } }
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'kilohub', version: '1.0.0' } }
       }) + '\n');
     } catch {}
   });
@@ -363,7 +363,7 @@ async function probeRemote(entry) {
     const res = await fetch(entry.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(entry.headers || {}) },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'newkilo', version: '1.0.0' } } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'kilohub', version: '1.0.0' } } }),
       signal: AbortSignal.timeout(20000)
     });
     if (!res.ok) return { ok: false, tools: [], error: 'HTTP ' + res.status };

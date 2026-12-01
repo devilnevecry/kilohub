@@ -179,7 +179,7 @@ function writeGitConfig(id) {
   const p = profilePaths(id);
   ensureDir(p.base);
   const name = 'Kilo ' + id;
-  const email = id + '@newkilo.local';
+  const email = id + '@kilohub.local';
   const text = [
     '[user]',
     '\tname = ' + name,

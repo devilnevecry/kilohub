@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/* Fake Kilo CLI для тестов NEWkilo. Не ходит в сеть и не трогает реальные профили. */
+/* Fake Kilo CLI для тестов Kilohub. Не ходит в сеть и не трогает реальные профили. */
 const fs = require('fs');
 const path = require('path');
 

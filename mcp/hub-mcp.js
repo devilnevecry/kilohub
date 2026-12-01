@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /*
- * NEWkilo hub MCP — stdio JSON-RPC сервер.
+ * Kilohub hub MCP — stdio JSON-RPC сервер.
  * Даёт агенту-оркестратору доступ к другим аккаунтам пульта.
  * Токен читается из файла (NK_TOKEN_FILE), в конфиг Kilo не попадает.
  */
@@ -51,7 +51,7 @@ function textResult(value) {
 const TOOLS = [
   {
     name: 'list_agents',
-    description: 'Список аккаунтов NEWkilo: статус, модель, проект, квота, очередь. Используй перед делегированием.',
+    description: 'Список аккаунтов Kilohub: статус, модель, проект, квота, очередь. Используй перед делегированием.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
@@ -167,7 +167,7 @@ async function handle(msg) {
     return ok(id, {
       protocolVersion: (msg.params && msg.params.protocolVersion) || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'newkilo-hub', version: '1.0.0' }
+      serverInfo: { name: 'kilohub-hub', version: '1.0.0' }
     });
   }
   if (method === 'notifications/initialized' || method === 'initialized') return;
@@ -180,7 +180,7 @@ async function handle(msg) {
       const result = await callTool(name, args);
       return ok(id, result);
     } catch (e) {
-      process.stderr.write('newkilo-hub: ' + (e && e.message ? e.message : e) + '\n');
+      process.stderr.write('kilohub-hub: ' + (e && e.message ? e.message : e) + '\n');
       return ok(id, { content: [{ type: 'text', text: 'Ошибка: ' + (e && e.message ? e.message : e) }], isError: true });
     }
   }
@@ -205,4 +205,4 @@ process.stdin.on('data', chunk => {
   }
 });
 process.stdin.on('end', () => process.exit(0));
-process.stderr.write('newkilo-hub ready: ' + API + ' agent=' + AGENT + '\n');
+process.stderr.write('kilohub-hub ready: ' + API + ' agent=' + AGENT + '\n');
