@@ -1,0 +1,392 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const runner = require('../core/runner');
+const { hasAuth, DIRS, AGENT_IDS } = require('../core/paths');
+const { parseAccounts } = require('../core/runner');
+
+const ROOT = path.resolve(__dirname, '..');
+// Honor NK_HOME (documented portable runtime location) instead of ROOT/data.
+const DATA = DIRS.data;
+const TOKEN_FILE = path.join(DATA, 'hub.token');
+const SERVER_FILE = path.join(DATA, 'server.json');
+
+const C = process.env.NO_COLOR ? { r: '', g: '', y: '', b: '', d: '', x: '' } : {
+  r: '\x1b[31m', g: '\x1b[32m', y: '\x1b[33m', b: '\x1b[36m', d: '\x1b[90m', x: '\x1b[0m'
+};
+
+function readJson(p, f) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return f; } }
+function token() { try { return fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { return ''; } }
+function base() {
+  const s = readJson(SERVER_FILE, null);
+  return 'http://127.0.0.1:' + ((s && s.port) || process.env.NK_PORT || 4577);
+}
+
+async function api(pathname, opts) {
+  const t = token();
+  if (!t) throw new Error('Токен не найден. Запусти пульт: start.bat');
+  let res;
+  try {
+    res = await fetch(base() + pathname, {
+      method: (opts && opts.method) || 'GET',
+      headers: { 'X-NK-Token': t, 'Content-Type': 'application/json' },
+      body: opts && opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout((opts && opts.timeout) || 60000)
+    });
+  } catch {
+    throw new Error('Пульт не отвечает на ' + base() + '. Запусти start.bat (или nk start).');
+  }
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+function fmtTime(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+function fmtDur(ms) {
+  if (!ms) return '—';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + ' с';
+  const m = Math.round(s / 60);
+  if (m < 60) return m + ' мин';
+  return Math.round(m / 60) + ' ч';
+}
+function pad(s, n) { s = String(s == null ? '' : s); return s.length >= n ? s.slice(0, n) : s + ' '.repeat(n - s.length); }
+function statusColor(s) {
+  if (s === 'working') return C.b + 'работает' + C.x;
+  if (s === 'queued') return C.y + 'очередь' + C.x;
+  if (s === 'limit') return C.r + 'лимит' + C.x;
+  if (s === 'error') return C.r + 'ошибка' + C.x;
+  return C.g + 'свободен' + C.x;
+}
+
+function parseFlags(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const k = a.slice(2);
+      if (k === 'no-worktree') { flags.worktree = false; continue; }
+      if (k === 'worktree') { flags.worktree = true; continue; }
+      if (k === 'free' || k === 'train' || k === 'refresh' || k === 'all' || k === 'wait' || k === 'json') { flags[k] = true; continue; }
+      const v = argv[i + 1];
+      if (v !== undefined && !v.startsWith('--')) { flags[k] = v; i++; }
+      else flags[k] = true;
+    } else rest.push(a);
+  }
+  return { flags, rest };
+}
+
+function accountsOf(flags, fallbackAll) {
+  if (!flags.agents) return fallbackAll ? AGENT_IDS.slice() : [];
+  return String(flags.agents).split(',').map(s => s.trim()).filter(Boolean);
+}
+
+async function cmdRun(flags, _rest) {
+  const agents = parseAccounts(flags.accounts);
+  const missing = [];
+  for (const a of agents) { try { if (!hasAuth(a)) missing.push(a); } catch { missing.push(a); } }
+  if (missing.length) {
+    throw new Error('Не авторизованы: ' + missing.join(', ') + '. Войди в аккаунт через: nk open <аккаунт> (или в настройках панели), затем повтори запуск.');
+  }
+  const started = [];
+  for (const a of agents) {
+    const r = await runner.start(a);
+    if (!r.ok) throw new Error('Не удалось запустить ' + a + ': ' + (r.error || 'unknown'));
+    started.push(r);
+  }
+  for (const r of started) console.log(C.g + 'Запущен ' + r.agent + ' (Kilo CLI): pid ' + r.pid + ' · порт ' + r.port + C.x);
+  return started;
+}
+
+async function cmdStatus(_flags) {
+  const s = await api('/api/state');
+  console.log(`${C.b}Kilohub${C.x} v${s.server.version} · ${s.server.url} · pid ${s.server.pid} · ${s.server.kilo.found ? 'Kilo ' + s.server.kilo.version : C.r + 'Kilo не найден' + C.x}`);
+  if (s.server.kilo.error) console.log(C.r + '  ' + s.server.kilo.error + C.x);
+  console.log('');
+  console.log(C.d + pad('аккаунт', 10) + pad('статус', 12) + pad('квота', 14) + pad('модель', 40) + 'сброс' + C.x);
+  for (const a of s.agents) {
+    const q = a.quota;
+    const st = q.limited ? 'limit' : a.status;
+    console.log(
+      pad(a.id, 10) + pad('', 2) + statusColor(st) + ' '.repeat(Math.max(0, 12 - 8)) +
+      pad(q.used + '/' + q.limit + ' (' + Math.round(q.pct) + '%)', 14) +
+      pad((a.model || '—').replace('kilo/', ''), 40) + fmtTime(q.resetAt)
+    );
+  }
+  const active = s.tasks.filter(t => ['queued', 'running'].includes(t.status));
+  console.log('\n' + C.d + 'Очередь: ' + active.length + ' · Моделей: ' + s.models.count + ' (free ' + s.models.freeCount + ') · MCP: ' + s.mcp.servers.filter(x => x.selected).length + C.x);
+  if (s.models.error) console.log(C.y + 'Модели: ' + s.models.error + C.x);
+  const started = runner.started();
+  if (started.length) {
+    const rows = runner.status(started);
+    console.log('\n' + C.b + 'CLI-режим (orrery run):' + C.x);
+    for (const r of rows) {
+      const col = r.state === 'running' ? C.g : (r.state === 'exited' ? C.r : C.d);
+      console.log('  ' + pad(r.agent, 10) + col + pad(r.state, 8) + 'pid=' + (r.pid || '—') + ' port=' + (r.port || '—'));
+    }
+  }
+}
+
+async function cmdTask(flags, rest) {
+  const prompt = rest.join(' ').trim();
+  if (!prompt) throw new Error('Использование: nk task "текст задачи" [--agents account1,account2] [--role code] [--project путь] [--no-worktree] [--orchestrator account1]');
+  if (flags.orchestrator) {
+    const body = { prompt, mode: 'orchestrator', orchestrator: flags.orchestrator === true ? undefined : flags.orchestrator, model: flags.model, variant: flags.variant, project: flags.project, worktree: flags.worktree };
+    const r = await api('/api/tasks', { method: 'POST', body });
+    console.log(C.g + 'Оркестратор получил задачу ' + r.tasks[0].id + C.x);
+    return;
+  }
+  const body = {
+    prompt, accounts: accountsOf(flags, true), role: flags.role || 'code', model: flags.model,
+    variant: flags.variant, project: flags.project, worktree: flags.worktree
+  };
+  const r = await api('/api/tasks', { method: 'POST', body });
+  console.log(C.g + 'Создано задач: ' + r.tasks.length + C.x);
+  for (const t of r.tasks) console.log('  ' + t.id + '  ' + t.account + '  ' + (t.worktree ? 'worktree' : 'проект'));
+}
+
+async function cmdQueue() {
+  const s = await api('/api/state');
+  const list = s.tasks.filter(t => ['queued', 'running'].includes(t.status));
+  if (!list.length) return console.log(C.d + 'Очередь пуста.' + C.x);
+  for (const t of list) {
+    console.log(`${t.id}  ${pad(t.account, 9)} ${pad(t.status, 9)} ${pad(t.role || '', 10)} ${t.title}`);
+  }
+}
+
+async function cmdTasks(flags) {
+  const s = await api('/api/state');
+  const n = Number(flags.limit) || 25;
+  for (const t of s.tasks.slice(0, n)) {
+    const col = t.status === 'done' ? C.g : t.status === 'error' ? C.r : t.status === 'cancelled' ? C.d : C.y;
+    console.log(`${t.id}  ${pad(t.account, 9)} ${col}${pad(t.status, 10)}${C.x} ${pad(fmtDur(t.durationMs), 7)} ${t.title}`);
+  }
+}
+
+async function cmdTaskAction(action, id) {
+  if (!id) throw new Error('Укажи id задачи');
+  const r = await api('/api/tasks/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+  console.log(JSON.stringify(r, null, 2));
+}
+
+async function cmdLogs(id) {
+  if (!id) throw new Error('Укажи id задачи');
+  const r = await api('/api/tasks/' + encodeURIComponent(id) + '/log');
+  console.log(r.log || '(лог пуст)');
+}
+
+async function cmdOpen(id) {
+  if (!id) throw new Error('Укажи аккаунт: nk open account1');
+  const r = await api('/api/agents/' + encodeURIComponent(id) + '/tui', { method: 'POST', body: {} });
+  console.log(C.g + 'TUI открыт: ' + r.method + C.x + ' · ' + r.project);
+}
+
+async function cmdModels(flags) {
+  const cat = await api('/api/models' + (flags.refresh ? '?refresh=1' : ''), { timeout: 120000 });
+  if (flags.json) return console.log(JSON.stringify(cat, null, 2));
+  if (flags.apply) {
+    const r = await api('/api/models/apply', { method: 'POST', body: { role: flags.apply, accounts: accountsOf(flags, true) } });
+    console.log(C.g + 'Пресет ' + r.role + ' → ' + r.model + (r.variant ? ' · ' + r.variant : '') + C.x);
+    console.log('Аккаунты: ' + r.accounts.join(', '));
+    return;
+  }
+  if (flags.set) {
+    const r = await api('/api/models/set', { method: 'POST', body: { model: flags.set, variant: flags.variant, accounts: accountsOf(flags, true) } });
+    console.log(C.g + 'Модель применена: ' + r.accounts.join(', ') + C.x);
+    return;
+  }
+  console.log(C.b + 'Моделей: ' + cat.count + ' · free: ' + cat.freeCount + C.x + ' · обновлено ' + fmtTime(cat.at) + (cat.error ? ' · ' + C.r + cat.error + C.x : ''));
+  console.log('\n' + C.d + 'Пресеты ролей:' + C.x);
+  for (const p of cat.presets) console.log('  ' + pad(p.role, 10) + pad(p.model || '—', 52) + (p.variant || '') + (p.free ? ' · free' : '') + (p.train ? ' · may train' : ''));
+  console.log('\n' + C.d + 'Модели:' + C.x);
+  for (const m of cat.models) {
+    if (flags.free && !m.free) continue;
+    if (flags.train && !m.train) continue;
+    console.log('  ' + pad(m.cli, 60) + (m.free ? C.g + 'free' + C.x : 'paid') + (m.train ? ' · train' : '') + (m.variants.length ? ' · ' + m.variants.join('/') : ''));
+  }
+}
+
+async function cmdMcp(flags, rest) {
+  const sub = rest[0] || 'list';
+  if (sub === 'list') {
+    const r = await api('/api/mcp?agent=' + (flags.agent || AGENT_IDS[0]));
+    console.log(C.d + 'Зависимости: ' + Object.entries(r.tools).filter(([, v]) => v).map(([k]) => k).join(', ') + C.x);
+    for (const s of r.servers) {
+      const sel = s.selected ? C.g + '✓' + C.x : ' ';
+      const miss = s.missing.length ? C.r + ' (нет: ' + s.missing.join(', ') + ')' + C.x : '';
+      console.log(` ${sel} ${pad(s.id, 12)} ${pad(s.type, 7)} ${s.name}${miss}`);
+    }
+    return;
+  }
+  if (sub === 'apply') {
+    const ids = rest.slice(1);
+    if (!ids.length) throw new Error('Укажи id серверов: nk mcp apply git fetch --agents account1,account2');
+    const r = await api('/api/mcp/apply', { method: 'POST', body: { ids, accounts: accountsOf(flags, true) } });
+    console.log(C.g + 'MCP применены: ' + ids.join(', ') + C.x);
+    console.log(JSON.stringify(r.result, null, 2));
+    return;
+  }
+  if (sub === 'verify') {
+    const id = rest[1];
+    const r = await api('/api/mcp/verify', { method: 'POST', body: id ? { id, agent: flags.agent || AGENT_IDS[0] } : { all: true, agent: flags.agent || AGENT_IDS[0] }, timeout: 180000 });
+    console.log(JSON.stringify(r, null, 2));
+    return;
+  }
+  if (sub === 'install') {
+    const id = rest[1];
+    if (!id) throw new Error('Укажи id: nk mcp install uv|playwright');
+    const r = await api('/api/mcp/install', { method: 'POST', body: { id }, timeout: 900000 });
+    console.log((r.ok ? C.g + 'Готово' : C.r + 'Ошибка') + C.x + '\n' + r.log);
+    return;
+  }
+  if (sub === 'add') {
+    const body = { id: rest[1], name: flags.name, command: flags.command, url: flags.url, description: flags.description };
+    if (!body.id) throw new Error('Использование: nk mcp add <id> --command "npx -y пакет" [--url URL]');
+    const r = await api('/api/mcp/custom', { method: 'POST', body });
+    console.log(C.g + 'Добавлен ' + r.entry.id + C.x);
+    return;
+  }
+  if (sub === 'remove') {
+    await api('/api/mcp/custom/' + encodeURIComponent(rest[1]), { method: 'DELETE' });
+    console.log(C.g + 'Удалён ' + rest[1] + C.x);
+    return;
+  }
+  throw new Error('Неизвестная команда mcp: ' + sub);
+}
+
+async function cmdQuota(flags, rest) {
+  const agent = rest[0] || AGENT_IDS[0];
+  let body = null;
+  if (flags.limit !== undefined) body = { action: 'set-limit', value: Number(flags.limit) };
+  else if (flags.reset !== undefined) body = { action: 'set-reset', value: Number(flags.reset) };
+  else if (flags.offset !== undefined) body = { action: 'set-offset', value: Number(flags.offset) };
+  else if (flags.adjust !== undefined) body = { action: 'adjust', value: Number(flags.adjust) };
+  else if (flags.calibrate !== undefined) body = { action: 'calibrate', value: Number(flags.calibrate) };
+  else if (flags['reset-counter']) body = { action: 'reset' };
+  else if (flags.clear) body = { action: 'clear' };
+  if (body) {
+    const r = await api('/api/quota/' + encodeURIComponent(agent), { method: 'POST', body });
+    console.log(C.g + agent + ': ' + r.quota.used + '/' + r.quota.limit + ' (' + Math.round(r.quota.pct) + '%), остаток ' + r.quota.remaining + C.x);
+    return;
+  }
+  const s = await api('/api/state');
+  const a = s.agents.find(x => x.id === agent);
+  if (!a) throw new Error('Нет аккаунта ' + agent);
+  const q = a.quota;
+  console.log(`${C.b}${agent}${C.x}: ${q.used}/${q.limit} (${Math.round(q.pct)}%), остаток ${q.remaining}`);
+  console.log(`  измерено: ${q.measured} (БД ${q.dbCount} + live ${q.liveCount}), offset ${q.offset}`);
+  console.log(`  окно с ${fmtTime(q.windowStart)}, сброс ${fmtTime(q.resetAt)}, час сброса ${q.resetHour}:00`);
+  console.log(`  limit: ${q.limited ? C.r + 'да' + C.x + ' до ' + fmtTime(q.limitedUntil) : 'нет'}${q.calibration ? ' · калибровка ' + fmtTime(q.calibration.at) : ''}`);
+  if (q.dbError) console.log(C.y + '  БД: ' + q.dbError + C.x);
+}
+
+async function cmdSync() {
+  const r = await api('/api/sync', { method: 'POST', timeout: 120000 });
+  console.log(C.g + 'Синхронизировано: ' + r.configs.map(c => c.agent).join(', ') + C.x);
+  for (const [a, t] of Object.entries(r.git)) console.log('  git ' + a + ': ' + (t.ok ? 'ok (' + t.name + ' <' + t.email + '>)' : 'ошибка: ' + t.error));
+}
+
+async function cmdGit(flags, rest) {
+  const id = rest[0];
+  const action = rest[1] || 'diff';
+  if (!id) throw new Error('Использование: nk git <task-id> [diff|merge|rebase|discard]');
+  if (action === 'diff') {
+    const r = await api('/api/tasks/' + encodeURIComponent(id) + '/diff');
+    console.log('Ветка: ' + (r.branch || '—') + ' · ' + r.dir);
+    console.log('Файлы: ' + r.files.length + ' · +' + r.added + ' −' + r.deleted + (r.dirty ? ' · есть незакоммиченные' : ''));
+    if (r.stat) console.log(r.stat);
+    if (r.overlaps && r.overlaps.length) console.log(C.y + 'Пересечение файлов: ' + r.overlaps.map(o => o.task + ' [' + o.files.join(', ') + ']').join('; ') + C.x);
+    return;
+  }
+  const r = await api('/api/tasks/' + encodeURIComponent(id) + '/' + action, { method: 'POST', body: {}, timeout: 180000 });
+  console.log(JSON.stringify(r, null, 2));
+}
+
+function help() {
+  console.log(`Kilohub CLI
+
+  nk start                     запустить пульт и открыть браузер
+  nk stop                      остановить пульт
+  nk status                    состояние аккаунтов, квот, очереди
+  nk open <account>            открыть TUI Kilo в Windows Terminal
+  nk run --accounts <all|N|1,3,5|account1,account2>  запустить Kilo CLI-сессии аккаунтов напрямую (без хаба/оркестратора)
+
+  nk task "..." [--agents a1,a2] [--role code] [--model kilo/...] [--variant high]
+              [--project путь] [--no-worktree] [--orchestrator account1]
+  nk queue                     очередь
+  nk tasks [--limit 25]        последние задачи
+  nk logs <id>                 живой лог задачи
+  nk cancel|retry <id>         отменить/повторить задачу
+
+  nk models [--refresh] [--free] [--train] [--json]
+  nk models --apply code|reason|fast|review|free [--agents ...]
+  nk models --set kilo/provider/model [--variant high] [--agents ...]
+
+  nk mcp list [--agent account1]
+  nk mcp apply git,fetch,playwright [--agents ...]
+  nk mcp verify [id] [--agent account1]
+  nk mcp install uv|playwright
+  nk mcp add <id> --command "npx -y пакет" [--url URL]
+  nk mcp remove <id>
+
+  nk quota <account> [--limit 200] [--reset 0] [--offset N] [--adjust N]
+                     [--calibrate остаток] [--reset-counter] [--clear]
+  nk git <id> [diff|merge|rebase|discard]
+  nk sync                      перезаписать конфиги, AGENTS.md, проверить git
+`);
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const cmd = argv[0];
+  const { flags, rest } = parseFlags(argv.slice(1));
+  if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return help();
+  if (cmd === 'start') {
+    const child = spawn(process.execPath, [path.join(ROOT, 'core', 'server.js'), '--open'], { detached: true, stdio: 'ignore', cwd: ROOT });
+    child.unref();
+    console.log(C.g + 'Пульт запускается…' + C.x + ' http://127.0.0.1:' + (process.env.NK_PORT || 4577));
+    return;
+  }
+  if (cmd === 'stop') {
+    // Stop direct CLI-run accounts first (graceful tree kill, idempotent).
+    const stoppedRuns = runner.stopAll();
+    for (const k of Object.keys(stoppedRuns)) { if (!stoppedRuns[k]) console.log(C.y + 'Аккаунт ' + k + ' не был запущен — остановка не требуется.' + C.x); }
+    try {
+      await api('/api/shutdown', { method: 'POST' });
+      console.log(C.g + 'Пульт остановлен.' + C.x);
+    } catch (e) {
+      // Idempotent: stopping an already-stopped panel must not fail.
+      console.log(C.y + 'Пульт не запущен или не отвечает — остановка не требуется. (' + e.message + ')' + C.x);
+    }
+    return;
+  }
+  if (cmd === 'status') return cmdStatus(flags);
+  if (cmd === 'run') return cmdRun(flags, rest);
+  if (cmd === 'task') return cmdTask(flags, rest);
+  if (cmd === 'queue') return cmdQueue();
+  if (cmd === 'tasks') return cmdTasks(flags);
+  if (cmd === 'logs') return cmdLogs(rest[0]);
+  if (cmd === 'cancel' || cmd === 'retry') return cmdTaskAction(cmd, rest[0]);
+  if (cmd === 'open') return cmdOpen(rest[0]);
+  if (cmd === 'models') return cmdModels(flags);
+  if (cmd === 'mcp') return cmdMcp(flags, rest);
+  if (cmd === 'quota') return cmdQuota(flags, rest);
+  if (cmd === 'sync') return cmdSync();
+  if (cmd === 'git') return cmdGit(flags, rest);
+  console.log('Неизвестная команда: ' + cmd + '\n');
+  help();
+  process.exit(2);
+}
+
+main().catch(e => {
+  console.error(C.r + 'Ошибка: ' + e.message + C.x);
+  process.exit(1);
+});

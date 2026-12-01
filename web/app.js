@@ -1,0 +1,1847 @@
+﻿/* Kilohub UI */
+(() => {
+  'use strict';
+  const TOKEN = (document.querySelector('meta[name="nk-token"]') || {}).content || '';
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  // Filled from the first /api/state snapshot: the installer decides how
+  // many accounts exist (1..9). Empty until then, so nothing is hard-coded.
+  let ACCOUNTS = [];
+
+  const state = {
+    snap: null,
+    agents: [],
+    tasks: [],
+    queue: [],
+    catalog: null,
+    mcp: null,
+    features: {},
+    selected: new Set(),
+    filter: 'all',
+    drawer: null,
+    live: {},
+    events: [],
+    lastStatus: {},
+    theme: localStorage.getItem('nk-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
+    sse: null,
+    renderPending: false,
+    outputPending: false,
+    modalAccounts: new Set(),
+    mcpAgent: '',
+    mcpAccounts: new Set(),
+    asciiEnabled: localStorage.getItem('nk-ascii') !== 'off',
+    asciiCanvas: null,
+    asciiCtx: null,
+    asciiGrid: null,
+    asciiLastFrame: 0,
+    asciiFps: 18,
+    asciiCols: 80,
+    asciiRows: 45,
+    asciiCharAtlas: null,
+    asciiReduced: false
+  };
+
+/* ---------- helpers ---------- */
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const basename = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '—';
+  const shortModel = (m) => String(m || '').replace(/^kilo\//, '').replace(/^[^/]+\//, '');
+  const fmtTime = (ts) => ts ? new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '—';
+  const fmtDateTime = (ts) => ts ? new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const fmtClock = (ts) => ts ? new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  const fmtDur = (ms) => {
+    if (!ms || ms < 0) return '—';
+    const s = Math.round(ms / 1000);
+    if (s < 60) return s + ' с';
+    const m = Math.round(s / 60);
+    if (m < 60) return m + ' мин';
+    return (m / 60).toFixed(1).replace('.0', '') + ' ч';
+  };
+  const fmtNum = (n) => Number(n || 0).toLocaleString('ru-RU');
+  const pct = (a) => Math.max(0, Math.min(100, Number((a && a.quota && a.quota.pct) || 0)));
+
+  /* ---------- anti-flicker helpers ---------- */
+  const tweenCache = new Map();
+  function tweenNumber(el, newVal, opts = {}) {
+    const { duration = 350, formatter = v => String(Math.round(v)) } = opts;
+    const oldVal = parseFloat(el.dataset.tweenVal || el.textContent.replace(/[^\d.-]/g, '')) || 0;
+    if (oldVal === newVal) return;
+    const start = performance.now();
+    const from = oldVal; const to = newVal;
+    el.dataset.tweenVal = String(to);
+    function step(now) {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = from + (to - from) * eased;
+      el.textContent = formatter(cur);
+      if (p < 1) { tweenCache.set(el, requestAnimationFrame(step)); }
+      else { tweenCache.delete(el); }
+    }
+    cancelAnimationFrame(tweenCache.get(el) || 0);
+    tweenCache.set(el, requestAnimationFrame(step));
+  }
+
+  function keyedUpdate(container, items, renderItem, keyFn) {
+    const oldNodes = Array.from(container.children);
+    const oldMap = new Map();
+    oldNodes.forEach(n => { const k = n.dataset.key; if (k) oldMap.set(k, n); });
+    const frag = document.createDocumentFragment();
+    items.forEach(item => {
+      const key = keyFn(item);
+      let node = oldMap.get(key);
+      if (node) {
+        oldMap.delete(key);
+        const html = renderItem(item, true);
+        if (html !== node.outerHTML) {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = html;
+          const newNode = tmp.firstElementChild;
+          const tweenEls = node.querySelectorAll('[data-tween]');
+          newNode.querySelectorAll('[data-tween]').forEach((newEl, i) => {
+            const oldEl = tweenEls[i];
+            if (oldEl && oldEl.dataset.tweenVal) newEl.dataset.tweenVal = oldEl.dataset.tweenVal;
+          });
+          container.replaceChild(newNode, node);
+        }
+        frag.appendChild(node);
+      } else {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = renderItem(item, false);
+        frag.appendChild(tmp.firstElementChild);
+      }
+    });
+    oldMap.forEach(n => n.remove());
+    container.innerHTML = '';
+    container.appendChild(frag);
+  }
+
+  /* ---------- ASCII Canvas Background ---------- */
+  function asciiInit() {
+    if (!state.asciiEnabled || state.asciiInited) return;
+    state.asciiInited = true;
+    const canvas = $('#asciiCanvas');
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1);
+    state.asciiCanvas = canvas;
+    state.asciiCtx = canvas.getContext('2d', { alpha: true, desynchronized: true });
+    if (!state.asciiCtx) { state.asciiEnabled = false; return; }
+    // Prefers-reduced-motion
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    state.asciiReduced = mq.matches;
+    mq.addEventListener('change', e => { state.asciiReduced = e.matches; });
+    // Prefers-reduced-transparency
+    const mqt = window.matchMedia('(prefers-reduced-transparency: reduce)');
+    if (mqt.matches) { state.asciiEnabled = false; canvas.style.display = 'none'; }
+    // Visibility
+    document.addEventListener('visibilitychange', () => { if (document.hidden) state.asciiLastFrame = 0; });
+    window.addEventListener('blur', () => { state.asciiLastFrame = 0; });
+    // Resize
+    function resize() {
+      const w = canvas.clientWidth; const h = canvas.clientHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      state.asciiCols = Math.max(40, Math.floor(w / 9));
+      state.asciiRows = Math.max(25, Math.floor(h / 18));
+      asciiBuildAtlas();
+    }
+    resize();
+    new ResizeObserver(resize).observe(canvas);
+    asciiBuildAtlas();
+    requestAnimationFrame(asciiLoop);
+  }
+
+  function asciiBuildAtlas() {
+    const chars = ' .:-=+*#%@';
+    const ctx = state.asciiCtx; if (!ctx) return;
+    const cellW = 9, cellH = 18;
+    const atlas = document.createElement('canvas');
+    atlas.width = chars.length * cellW;
+    atlas.height = cellH;
+    const actx = atlas.getContext('2d');
+    actx.font = '14px monospace';
+    actx.textBaseline = 'top';
+    actx.fillStyle = '#fff';
+    for (let i = 0; i < chars.length; i++) {
+      actx.clearRect(i * cellW, 0, cellW, cellH);
+      actx.fillText(chars[i], i * cellW, 0);
+    }
+    state.asciiCharAtlas = { atlas, cellW, cellH, chars };
+  }
+
+  function asciiNoise(x, y, t) {
+    // Simple 2D noise using sine waves (fast, no external deps)
+    return Math.sin(x * 0.1 + t * 0.5) * 0.5 +
+           Math.cos(y * 0.15 - t * 0.3) * 0.5 +
+           Math.sin((x + y) * 0.08 + t * 0.2) * 0.25;
+  }
+
+  function asciiLoop(ts) {
+    if (!state.asciiEnabled || !state.asciiCtx) return;
+    if (state.asciiReduced || document.hidden) { requestAnimationFrame(asciiLoop); return; }
+    const frameInterval = 1000 / state.asciiFps;
+    if (ts - state.asciiLastFrame < frameInterval) { requestAnimationFrame(asciiLoop); return; }
+    state.asciiLastFrame = ts;
+    const ctx = state.asciiCtx;
+    const w = ctx.canvas.width; const h = ctx.canvas.height;
+    const { atlas, cellW, cellH, chars } = state.asciiCharAtlas;
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalAlpha = 0.07; // low contrast ~6-7%
+    for (let row = 0; row < state.asciiRows; row++) {
+      for (let col = 0; col < state.asciiCols; col++) {
+        const n = asciiNoise(col, row, ts * 0.001);
+        const idx = Math.max(0, Math.min(chars.length - 1, Math.floor((n + 1) * 0.5 * chars.length)));
+        ctx.drawImage(atlas, idx * cellW, 0, cellW, cellH, col * cellW, row * cellH, cellW, cellH);
+      }
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(asciiLoop);
+  }
+
+  function asciiToggle(on) {
+    state.asciiEnabled = on;
+    localStorage.setItem('nk-ascii', on ? 'on' : 'off');
+    const canvas = $('#asciiCanvas');
+    if (canvas) canvas.style.display = on ? 'block' : 'none';
+    if (on) {
+      if (state.asciiInited) requestAnimationFrame(asciiLoop);
+      else asciiInit();
+    }
+  }
+
+  function toast(message, kind) {
+    const root = $('#toasts');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (kind || '');
+    el.innerHTML = '<div>' + esc(message) + '</div>';
+    root.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateX(12px)'; }, 4200);
+    setTimeout(() => el.remove(), 4700);
+  }
+
+  function addEvent(kind, text) {
+    state.events.push({ at: Date.now(), kind, text: String(text || '') });
+    if (state.events.length > 300) state.events = state.events.slice(-200);
+    scheduleRender();
+  }
+
+  async function api(pathname, opts) {
+    const o = opts || {};
+    const res = await fetch(pathname, {
+      method: o.method || 'GET',
+      headers: { 'X-NK-Token': TOKEN, 'Content-Type': 'application/json' },
+      body: o.body ? JSON.stringify(o.body) : undefined,
+      signal: AbortSignal.timeout(o.timeout || 120000)
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { error: text.slice(0, 400) }; }
+    if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function setBanner(text, kind) {
+    const b = $('#banner');
+    if (!text) { b.hidden = true; b.textContent = ''; b.className = 'banner'; return; }
+    b.hidden = false;
+    b.className = 'banner ' + (kind || 'info');
+    b.innerHTML = '';
+    const icon = document.createElement('span');
+    icon.className = 'banner-icon';
+    icon.innerHTML = kind === 'error' ? '✕' : kind === 'warn' ? '⚠' : 'ℹ';
+    const txt = document.createElement('span');
+    txt.className = 'banner-text';
+    txt.textContent = text;
+    b.append(icon, txt);
+    if (kind === 'error' || kind === 'warn') {
+      const retry = document.createElement('button');
+      retry.className = 'btn small banner-action';
+      retry.textContent = 'Повторить';
+      retry.onclick = () => refresh();
+      b.append(retry);
+    }
+  }
+
+  function themeApply(t) {
+    state.theme = t === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = state.theme;
+    localStorage.setItem('nk-theme', state.theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = state.theme === 'light' ? '#f4f5fa' : '#0b0d12';
+  }
+
+  function statusOf(a) {
+    if (a.quota && a.quota.limited) return 'limit';
+    if (a.status === 'working') return 'working';
+    if (a.status === 'error') return 'error';
+    if (state.tasks.some(t => t.account === a.id && t.status === 'queued')) return 'queued';
+    return 'idle';
+  }
+  const STATUS_TEXT = { idle: 'свободен', working: 'работает', error: 'ошибка', limit: 'лимит', queued: 'очередь', skipped: 'пропущено' };
+  const FREE_OVERLOAD_TEXT = 'Бесплатная модель перегружена у провайдера. Повторите позже или выберите другую модель';
+  const isFreeOverload = (err) => /rate.?limit(?:ed)?\s+upstream|temporarily rate.limited|particle\s*ai.*rate|free\s+model.*(rate|overload|busy)/i.test(String(err || ''));
+  const STATUS_ICON = {
+    idle: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/></svg>',
+    working: '<svg class="spin" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 6.5 6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    error: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.4 5.4l5.2 5.2M10.6 5.4L5.4 10.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    done: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M4.8 8.2l2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    cancelled: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.4 5.4l5.2 5.2M10.6 5.4L5.4 10.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    limit: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M4.4 8h7.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    queued: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.4V8l2.6 1.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
+  STATUS_ICON.running = STATUS_ICON.working;
+  STATUS_ICON.skipped = STATUS_ICON.limit;
+
+  function authOf(a) {
+    const au = (a && a.auth) || {};
+    if (au.needLogin === true || (au.present === false && !au.ok)) {
+      return { kind: 'bad', text: 'нужен вход', title: au.error || 'В профиле нет рабочего токена', needLogin: true };
+    }
+    if (au.ok === true) {
+      const limited = au.code === 'RATE_LIMIT';
+      return { kind: 'ok', text: limited ? 'вход · лимит' : 'вход ok', title: au.note || (au.mode === 'fake' ? 'Проверка имитируется' : 'Токен проверен минимальным запросом') };
+    }
+    if (au.error) {
+      return { kind: 'warn', text: 'вход: ?', title: au.error };
+    }
+    return { kind: 'muted', text: 'вход: проверка', title: 'Проверка авторизации ещё не завершена' };
+  }
+
+  function tgHtml(cfg) {
+    cfg = cfg || {};
+    const events = cfg.events || {};
+    const tokens = cfg.botTokens || {};
+    const tgAccounts = ACCOUNTS.slice();
+    const eventLabels = {
+      task_done: 'Задача завершена',
+      task_error: 'Ошибка задачи',
+      task_need_input: 'Нужен ввод',
+      quota_exhausted: 'Квота исчерпана',
+      orchestrator_stopped: 'Оркестратор остановлен'
+    };
+    const eventChecks = Object.keys(eventLabels).map(k => `
+      <label class="check"><input type="checkbox" data-tgevent="${k}" ${events[k] !== false ? 'checked' : ''}> <span>${eventLabels[k]}</span></label>
+    `).join('');
+    const tokenFields = tgAccounts.map(acc => `
+      <label class="field"><span>${acc}</span><input type="password" data-tgtoken="${acc}" value="${tokens[acc] ? '••••••••' : ''}" placeholder="Токен бота (пусто — не менять)"></label>
+    `).join('');
+    const accountOptions = '<option value="">Все аккаунты (по очереди)</option>' +
+      tgAccounts.map(acc => `<option value="${acc}">${acc}</option>`).join('');
+    const st = cfg.lastStatus || null;
+    const statusText = st ? (st.ok ? 'Последняя отправка: ok' : 'Последняя отправка: ошибка (' + esc(st.error || '?') + ')') : 'Статус: нет отправок';
+    const statusClass = st ? (st.ok ? 'chip ok' : 'chip bad') : 'chip';
+    return `<div class="form-grid">
+      <label class="check full"><input type="checkbox" id="tgEnabled" ${cfg.enabled ? 'checked' : ''}> <span>Включить уведомления</span></label>
+      <label class="field full"><span>Chat ID</span><input id="tgChatId" value="${cfg.chatIdSet ? '••••••••' : ''}" placeholder="ID чата (пусто — не менять)"></label>
+      <div class="full"><span class="${statusClass}" id="tgStatus">${statusText}</span> <span class="hint">Окно группировки: ${cfg.debounceMs || 30000} мс</span></div>
+      <div class="section-label">Токены ботов по аккаунтам</div>
+      ${tokenFields}
+      <div class="hint">Введи новый токен/чат, чтобы заменить. Пустое поле или маска — оставить текущее.</div>
+      <div class="section-label">Тест отправки</div>
+      <label class="field"><span>Аккаунт</span><select id="tgTestAccount">${accountOptions}</select></label>
+      <div class="section-label">События</div>
+      ${eventChecks}
+      <div class="hint">${tgAccounts.some(a => tokens[a]) ? 'Токены настроены' : 'Токены не настроены — импортируй из kilo-hub или введи вручную'}</div>
+    </div>`;
+  }
+
+  function authLineHtml(a) {
+    const au = authOf(a);
+    return `<div class="auth-line">
+      <span class="auth-badge ${au.kind}" title="${esc(au.title)}"><span class="auth-dot"></span>${esc(au.text)}</span>
+      ${au.needLogin ? `<button class="btn tinted small" data-login="${esc(a.id)}">Войти</button>` : ''}
+      <button class="btn tinted small" data-auth-check="${esc(a.id)}" title="Один минимальный запрос к ai-gateway">Проверить</button>
+    </div>`;
+  }
+
+  async function doLogin(id) {
+    try {
+      const r = await api('/api/agents/' + encodeURIComponent(id) + '/login', { method: 'POST', body: {} });
+      toast(r.spawned === false ? 'Скрипт входа создан: ' + r.script : 'Открыто окно входа: ' + id, 'ok');
+      addEvent('info', 'вход ' + id + ': заверши в открытом окне');
+    } catch (e) { toast(e.message, 'bad'); }
+  }
+
+  async function doAuthCheck(id) {
+    const a = state.agents.find(x => x.id === id);
+    if (a) { a.auth = { ...(a.auth || {}), checking: true }; scheduleRender(); }
+    try {
+      const r = await api('/api/auth?refresh=1&agent=' + encodeURIComponent(id), { timeout: 90000 });
+      const au = (r.auth && r.auth[id]) || {};
+      if (a) a.auth = { ...(a.auth || {}), ...au, checking: false };
+      toast(`${id}: ` + (au.ok ? 'вход рабочий' + (au.note ? ' — ' + au.note : '') : au.needLogin ? 'нужен вход' : 'не удалось проверить — ' + (au.error || '')), au.ok ? 'ok' : au.needLogin ? 'warn' : 'bad');
+      addEvent(au.ok ? 'ok' : 'warn', `${id}: вход ${au.ok ? 'ok' : au.needLogin ? 'нужен вход' : 'не проверен'}`);
+      await refresh();
+    } catch (e) { toast(e.message, 'bad'); if (a) { a.auth = { ...(a.auth || {}), checking: false }; scheduleRender(); } }
+  }
+
+  /* ---------- rendering ---------- */
+  function scheduleRender() {
+    if (state.renderPending) return;
+    state.renderPending = true;
+    requestAnimationFrame(() => {
+      state.renderPending = false;
+      renderAll();
+    });
+  }
+
+  function renderAll() {
+    renderAgents();
+    renderQueue();
+    renderTasks();
+    renderEvents();
+    renderHealth();
+    if (state.drawer) renderDrawer();
+  }
+
+  function renderHealth() {
+    const s = state.snap;
+    const line = $('#serverLine');
+    if (!s) {
+      line.className = 'server-line offline'; line.innerHTML = '<span class="dot"></span> нет связи с пультом';
+      return;
+    }
+    line.className = 'server-line online';
+    line.innerHTML = '<span class="dot"></span> ' + esc(s.server.url) + ' · ' + (s.server.kilo.found ? 'Kilo ' + esc(s.server.kilo.version || '?') : 'Kilo не найден') + ' · pid ' + s.server.pid;
+    $('#footerKilo').textContent = s.server.kilo.found ? 'Kilo ' + (s.server.kilo.version || '?') + (s.server.kilo.fake ? ' (fake)' : '') : 'Kilo не найден';
+    $('#footerPort').textContent = 'порт: ' + s.server.port;
+    if (s.server.kilo.error) setBanner(s.server.kilo.error, 'warn');
+    else if (s.models.error) setBanner('Модели: ' + s.models.error, 'warn');
+    else setBanner('');
+    const working = state.agents.filter(a => statusOf(a) === 'working').length;
+    const limited = state.agents.filter(a => statusOf(a) === 'limit').length;
+    const pluralTasks = new Intl.PluralRules('ru').select(state.tasks.length);
+    const tasksWord = pluralTasks === 'one' ? 'задача' : pluralTasks === 'few' ? 'задачи' : 'задач';
+    const activeCount = state.tasks.filter(t => ['queued', 'running'].includes(t.status)).length;
+    $('#agentsSummary').textContent = `${state.agents.length} профилей · работают ${working} · лимит ${limited} · всего ${state.tasks.length} ${tasksWord}`;
+    $('#tasksSummary').textContent = `${state.tasks.length} ${tasksWord} · активных ${activeCount}`;
+    $('#queueCount').textContent = String(activeCount);
+    // Update filter counters from same array as task list
+    const allCount = state.tasks.length;
+    const activeCount2 = state.tasks.filter(t => ['queued', 'running'].includes(t.status)).length;
+    const doneCount = state.tasks.filter(t => t.status === 'done').length;
+    const errorCount = state.tasks.filter(t => t.status === 'error' || t.status === 'cancelled').length;
+    $('#filterAll').textContent = allCount;
+    $('#filterActive').textContent = activeCount2;
+    $('#filterDone').textContent = doneCount;
+    $('#filterError').textContent = errorCount;
+  }
+
+  function renderAgents() {
+    const grid = $('#agentGrid');
+    if (!state.agents.length) {
+      grid.innerHTML = '<div class="empty"><div class="empty-ico">◌</div>Загрузка аккаунтов…</div>';
+      return;
+    }
+    const renderAgent = (a, _updating) => {
+      const st = statusOf(a);
+      const q = a.quota || {};
+      const p = pct(a);
+      const queued = state.tasks.filter(t => t.account === a.id && t.status === 'queued').length;
+      const last = a.lastTaskId ? state.tasks.find(t => t.id === a.lastTaskId) : null;
+      const modelId = a.model || '';
+      // Strip :free suffix from model name for display
+      const modelShort = modelId ? shortModel(modelId.replace(/:free$/, '')) : 'по профилю';
+      // Find model in catalog to check free status
+      const modelInfo = modelId && state.catalog && state.catalog.models ? state.catalog.models.find(m => m.cli === modelId) : null;
+      const isFree = modelInfo ? modelInfo.free : false;
+      return `<article class="agent-card status-${st}" data-agent="${esc(a.id)}" data-key="${esc(a.id)}" tabindex="0" title="Открыть настройки ${esc(a.id)}">
+        <div class="agent-top">
+          <div class="avatar">${esc(a.id.replace('account', 'A'))}</div>
+          <div class="agent-id">
+            <h3>${esc(a.id)}</h3>
+            <div class="agent-state"><span class="status-dot ${st}"></span>${STATUS_TEXT[st]}${st === 'working' && last ? ' · ' + esc(last.id) : ''}</div>
+          </div>
+          <button class="agent-more" data-agent-menu="${esc(a.id)}" title="Настройки" aria-label="Настройки">⋯</button>
+        </div>
+        <div class="agent-model">
+          <span class="chip accent">${esc(a.role || 'code')}</span>
+          <span class="model-name" title="${esc(modelId ? modelId.replace(/:free$/, '') : 'модель по умолчанию')}"><b>${esc(modelShort)}</b>${a.variant ? ' · ' + esc(a.variant) : ''}</span>
+          ${isFree ? '<span class="chip free">free</span>' : ''}
+        </div>
+        ${authLineHtml(a)}
+        ${st === 'error' ? `<div class="agent-error" title="Причина ошибки: ${esc(a.lastError || a.error || 'Причина неизвестна')}"><span class="error-ico">${STATUS_ICON.error}</span><span class="error-text">${esc(a.lastError || a.error || 'Причина неизвестна')}</span></div>` : ''}
+        <div class="quota">
+          <div class="quota-top"><span>Квота</span><strong data-tween data-tween-val="${q.used || 0}">${q.used == null ? '—' : fmtNum(q.used) + ' / ' + fmtNum(q.limit)}</strong></div>
+          <div class="quota-bar"><i class="quota-fill ${p >= 90 ? 'bad' : p >= 70 ? 'warn' : 'ok'}" style="width:${p}%" data-fill-pct="${p}"></i></div>
+          <div class="quota-foot">${q.remaining != null ? '<span>Осталось ' + fmtNum(q.remaining) + '</span>' : ''}${q.offset ? '<span>offset ' + (q.offset > 0 ? '+' : '') + q.offset + '</span>' : ''}<span>сброс ${esc(fmtClock(q.resetAt))}</span></div>
+        </div>
+        <div class="agent-meta">
+          <span title="${esc(a.project || '')}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg> ${esc(basename(a.project))}</span>
+          ${(a.mcpSelected || []).length ? `<span class="mcp-meta" title="Подключён ${(a.mcpSelected || []).length} MCP-сервер${(a.mcpSelected || []).length === 1 ? '' : 'ов'}: ${esc((a.mcpSelected || []).join(', '))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2"/><path d="M2 12h20"/></svg> MCP ${(a.mcpSelected || []).length}</span>` : ''}
+          ${queued ? `<span class="chip amber">очередь ${queued}</span>` : ''}
+          ${q.limited ? `<span class="chip red">limit</span>` : ''}
+        </div>
+        <div class="agent-foot">
+          <button class="btn ghost" data-tui="${esc(a.id)}" title="Открыть TUI в Windows Terminal">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="22" height="22" rx="2"/><path d="M1 16h22"/></svg>
+            <span>Терминал</span>
+          </button>
+          <button class="btn ghost" data-task-agent="${esc(a.id)}" title="Подставить аккаунт в форму">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7"/></svg>
+            <span>Задача</span>
+          </button>
+          <button class="btn ghost" data-agent-menu="${esc(a.id)}" title="Модель, проект, MCP">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Настроить</span>
+          </button>
+        </div>
+      </article>`;
+    };
+    keyedUpdate(grid, state.agents, renderAgent, a => a.id);
+    state.agents.forEach(a => {
+      const q = a.quota || {};
+      const card = grid.querySelector(`[data-key="${esc(a.id)}"]`);
+      if (card) {
+        const strong = card.querySelector('.quota-top strong[data-tween]');
+        if (strong && q.used != null) tweenNumber(strong, q.used, { formatter: v => fmtNum(v) + ' / ' + fmtNum(q.limit) });
+        const fill = card.querySelector('.quota-fill[data-fill-pct]');
+        if (fill && q.used != null) {
+          const p = Math.max(0, Math.min(100, Math.round((q.used || 0) / (q.limit || 1) * 100)));
+          fill.style.width = p + '%';
+          fill.dataset.fillPct = p;
+          fill.className = 'quota-fill ' + (p >= 90 ? 'bad' : p >= 70 ? 'warn' : 'ok');
+        }
+      }
+    });
+  }
+
+  function renderQueue() {
+    const list = $('#queueList');
+    const active = state.tasks.filter(t => ['queued', 'running'].includes(t.status)).sort((a, b) => a.createdAt - b.createdAt);
+    $('#queueCount').textContent = String(active.length);
+    if (!active.length) {
+      list.innerHTML = '<div class="empty"><div class="empty-ico">☕</div>Очередь пуста — можно запускать.</div>';
+      return;
+    }
+    const renderItem = (t, _updating) => `<div class="queue-item" data-key="${esc(t.id)}">
+      <span class="qid">${esc(t.id)}</span>
+      <span class="qtitle" title="${esc(t.title || t.prompt)}"><span class="qacc">${esc(t.account)}</span> · ${esc(t.title || t.prompt)}</span>
+      <button data-cancel="${esc(t.id)}" title="Отменить">✕</button>
+    </div>`;
+    keyedUpdate(list, active, renderItem, t => t.id);
+  }
+
+  function taskMatches(t) {
+    if (state.filter === 'all') return true;
+    if (state.filter === 'active') return ['queued', 'running'].includes(t.status);
+    if (state.filter === 'done') return t.status === 'done';
+    if (state.filter === 'error') return t.status === 'error' || t.status === 'cancelled';
+    return true;
+  }
+
+  function renderTasks() {
+    const list = $('#taskList');
+    const tasks = state.tasks.filter(taskMatches).slice(0, 60);
+    if (!tasks.length) {
+      list.innerHTML = `<div class="empty"><div class="empty-ico">▤</div>${state.filter === 'all' ? 'Задач ещё нет. Опиши первую справа.' : 'В этом фильтре пусто.'}</div>`;
+      return;
+    }
+    const renderItem = (t, _updating) => {
+      const st = t.status === 'running' ? 'running' : t.status;
+      const model = t.model ? shortModel(t.model.replace(/:free$/, '')) : 'по профилю';
+      const dur = t.durationMs ? fmtDur(t.durationMs) : (t.startedAt ? fmtDur(Date.now() - t.startedAt) : '—');
+      return `<div class="task-row" data-key="${esc(t.id)}" data-open="${esc(t.id)}" tabindex="0">
+        <div class="task-ico ${esc(st)}">${STATUS_ICON[st] || STATUS_ICON.done}</div>
+        <div class="task-main">
+          <div class="task-title" title="${esc(t.prompt)}">${esc(t.title || t.prompt)}</div>
+          ${st === 'error' && isFreeOverload(t.error) ? `<div class="task-overload" title="${esc(t.error)}">${FREE_OVERLOAD_TEXT}</div>` : ''}
+          <div class="task-sub">
+            <span class="who">${esc(t.account)}</span>
+            <span>${esc(t.role || 'code')}</span>
+            <span>${esc(model)}${t.variant ? ' · ' + esc(t.variant) : ''}</span>
+            ${t.worktree ? '<span class="chip">worktree</span>' : ''}
+            ${t.overlaps && t.overlaps.length ? '<span class="chip amber">пересечение</span>' : ''}
+            ${t.source === 'orchestrator' ? '<span class="chip accent">оркестратор</span>' : ''}
+          </div>
+        </div>
+        <div class="task-side">
+          <span class="task-time">${esc(dur)} · ${esc(fmtTime(t.endedAt || t.startedAt || t.createdAt))}</span>
+          <span class="status-pill ${esc(st)}">${esc(st === 'running' ? 'работает' : st === 'queued' ? 'очередь' : st === 'done' ? 'готово' : st === 'cancelled' ? 'отменено' : st === 'skipped' ? 'пропущено' : 'ошибка')}</span>
+          <div class="task-actions" data-task-actions="${esc(t.id)}">
+            ${t.checkpointStep ? `<span class="chip" title="Чекпоинт: шаг ${t.checkpointStep}">${t.retryCount ? '⟳' + t.retryCount : ''} шаг ${t.checkpointStep}</span>` : ''}
+            ${st === 'error' ? `<button class="btn plain small" data-task-action="retry-step" data-task-id="${esc(t.id)}" title="Повторить с чекпоинта">Повторить шаг</button><button class="btn plain small" data-task-action="continue-from" data-task-id="${esc(t.id)}" title="Продолжить с этого места">Продолжить</button>` : ''}
+            ${['running', 'queued'].includes(st) ? `<button class="btn plain small" data-task-action="stop" data-task-id="${esc(t.id)}" title="Остановить">Стоп</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+    };
+    keyedUpdate(list, tasks, renderItem, t => t.id);
+  }
+
+  function renderEvents() {
+    const log = $('#eventLog');
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const list = state.events.slice(-140);
+    if (!list.length) {
+      log.innerHTML = '<div class="empty"><div class="empty-ico">⌁</div>События появятся здесь.</div>';
+      return;
+    }
+    const renderItem = (e, _updating) => {
+      const kind = e.kind || 'info';
+      return `<div class="event-row ${esc(kind)}" data-key="${e.at}"><span class="et">${esc(fmtTime(e.at))}</span><span class="ek ${esc(kind)}"></span><span class="ev" title="${esc(e.text)}">${esc(e.text)}</span></div>`;
+    };
+    keyedUpdate(log, list, renderItem, e => String(e.at));
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  /* ---------- composer ---------- */
+  function renderTargets() {
+    const root = $('#targets');
+    if (!root) return;
+    root.innerHTML = ACCOUNTS.map(a => `<button type="button" class="seg ${state.selected.has(a) ? 'active' : ''}" data-target="${a}" aria-pressed="${state.selected.has(a)}">${a.replace('account', 'A')}</button>`).join('');
+    const hint = $('#targetHint');
+    if (hint) hint.textContent = state.selected.size ? state.selected.size + ' из ' + ACCOUNTS.length : 'никого';
+  }
+
+  function renderComposerMeta() {
+    renderTargets();
+    const projects = Array.from(new Set(state.agents.map(a => a.project).filter(Boolean)));
+    $('#projectList').innerHTML = projects.map(p => `<option value="${esc(p)}"></option>`).join('');
+    const orch = $('#orchestrator');
+    orch.innerHTML = ACCOUNTS.map(a => `<option value="${a}">${a}</option>`).join('');
+    const ms = $('#model');
+    const current = ms.value;
+    if (!ms.dataset.built) {
+      ms.dataset.built = '1';
+      ms.innerHTML = '<option value="">По профилю</option>';
+      fillModelSelect();
+    } else if (current) {
+      ms.value = current;
+    }
+    // Preserve user's toggle state across re-renders (never reset on render).
+    const orchestrate = $('#orchestrate').checked;
+    $('#worktree').setAttribute('aria-checked', $('#worktree').checked ? 'true' : 'false');
+    $('#orchestrate').setAttribute('aria-checked', orchestrate ? 'true' : 'false');
+  $('#role').disabled = orchestrate;
+  $('#targets').style.opacity = orchestrate ? '.45' : '';
+  $('#orchestrator').hidden = !orchestrate;
+  $('#composerNote').textContent = orchestrate
+    ? 'Оркестратор сам выберет аккаунты и делегирует подзадачи через MCP пульта. Нужны hub-инструменты.'
+    : 'Задача уйдёт выбранным аккаунтам. Параллельные запуски в одном репозитории изолируются worktree.';
+  }
+
+  function fillModelSelect() {
+    const ms = $('#model');
+    if (!ms) return;
+    const cat = state.catalog;
+    if (!cat || !cat.models) return;
+    const free = cat.models.filter(m => m.free);
+    const opt = (m) => `<option value="${esc(m.cli)}">${esc(m.name)}${m.train ? ' · train' : ''}${m.variants.length ? ' · ' + esc(m.variants.join('/')) : ''}</option>`;
+    ms.innerHTML = '<option value="">По профилю</option>' +
+      (free.length ? '<optgroup label="Free">' + free.map(opt).join('') + '</optgroup>' : '');
+  }
+
+  async function submitTask() {
+    const prompt = $('#prompt').value.trim();
+    if (!prompt) { toast('Опиши задачу', 'warn'); $('#prompt').focus(); return; }
+    const orchestrate = $('#orchestrate').checked;
+    const body = {
+      prompt,
+      role: $('#role').value,
+      model: $('#model').value || null,
+      project: $('#project').value.trim() || null,
+      worktree: $('#worktree').checked
+    };
+    if (orchestrate) {
+      body.mode = 'orchestrator';
+      body.orchestrator = $('#orchestrator').value || undefined;
+    } else {
+      if (!state.selected.size) { toast('Выбери хотя бы один аккаунт', 'warn'); return; }
+      body.accounts = Array.from(state.selected);
+    }
+    const btn = $('#submit');
+    btn.disabled = true;
+    btn.textContent = 'Запуск…';
+    try {
+      const r = await api('/api/tasks', { method: 'POST', body });
+      $('#prompt').value = '';
+      toast(orchestrate ? 'Оркестратор получил задачу' : 'Создано задач: ' + r.tasks.length, 'ok');
+      addEvent('ok', 'запуск: ' + r.tasks.map(t => t.id + '/' + t.account).join(', '));
+      await refresh();
+    } catch (e) {
+      toast(e.message, 'bad');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Запустить';
+    }
+  }
+
+  /* ---------- snapshot / SSE ---------- */
+  function syncAccounts(ids) {
+    if (!ids.length) return;
+    const changed = ids.length !== ACCOUNTS.length || ids.some((id, i) => id !== ACCOUNTS[i]);
+    if (!changed) return;
+    const prev = ACCOUNTS;
+    ACCOUNTS = ids.slice();
+    const keep = (set) => new Set(ACCOUNTS.filter(a => prev.indexOf(a) === -1 || (set && set.has(a))));
+    state.selected = state.selected && state.selected.size ? keep(state.selected) : new Set(ACCOUNTS);
+    state.modalAccounts = keep(state.modalAccounts);
+    state.mcpAccounts = keep(state.mcpAccounts);
+    if (!ACCOUNTS.includes(state.mcpAgent)) state.mcpAgent = ACCOUNTS[0] || '';
+  }
+
+  function applySnapshot(s) {
+    state.snap = s;
+    state.agents = s.agents || [];
+    syncAccounts(state.agents.map(a => a.id).filter(Boolean));
+    state.tasks = s.tasks || [];
+    state.queue = s.queue || [];
+    state.features = s.features || {};
+    if (s.models) state.snap.models = s.models;
+    for (const a of state.agents) {
+      const prev = state.lastStatus[a.id];
+      if (prev && prev !== a.status) addEvent(a.status === 'error' ? 'error' : 'info', a.id + ': ' + (STATUS_TEXT[a.status] || a.status));
+      state.lastStatus[a.id] = a.status;
+    }
+    renderComposerMeta();
+    renderAll();
+    if (!state.catalog) loadCatalog().catch(() => {});
+  }
+
+  async function refresh() {
+    if (state.refreshing) return state.snap;
+    state.refreshing = true;
+    try {
+      const s = await api('/api/state');
+      applySnapshot(s);
+      state.refreshError = null;
+      return s;
+    } catch (e) {
+      state.refreshError = e.message;
+      // stale-while-revalidate: keep showing stale data, only show error in banner
+      if (!state.snap) setBanner('Не удалось обновить: ' + e.message, 'error');
+      else setBanner('Обновление не удалось: ' + e.message + ' — показаны сохранённые данные', 'warn');
+      throw e;
+    } finally {
+      state.refreshing = false;
+    }
+  }
+
+  function connectSSE() {
+    if (state.sse) try { state.sse.close(); } catch {}
+    const es = new EventSource('/api/events?token=' + encodeURIComponent(TOKEN));
+    state.sse = es;
+    es.onopen = () => { addEvent('ok', 'SSE подключён'); };
+    es.onerror = () => {
+      const line = $('#serverLine');
+      if (line) { line.className = 'server-line offline'; line.innerHTML = '<span class="dot"></span> связь потеряна — переподключение…'; }
+    };
+    es.onmessage = (e) => {
+      let ev;
+      try { ev = JSON.parse(e.data); } catch { return; }
+      handleEvent(ev);
+    };
+  }
+
+  function upsertTask(t) {
+    const i = state.tasks.findIndex(x => x.id === t.id);
+    if (i === -1) state.tasks.unshift(t);
+    else state.tasks[i] = { ...state.tasks[i], ...t };
+    state.tasks.sort((a, b) => b.createdAt - a.createdAt);
+    if (state.tasks.length > 200) state.tasks = state.tasks.slice(0, 200);
+  }
+
+  function upsertAgent(a) {
+    const i = state.agents.findIndex(x => x.id === a.id);
+    if (i === -1) state.agents.push(a);
+    else state.agents[i] = { ...state.agents[i], ...a };
+  }
+
+  function handleEvent(ev) {
+    const t = ev.type;
+    const d = ev.data;
+    if (t === 'hello') return;
+    if (t === 'snapshot') { applySnapshot(d); return; }
+    if (t === 'agent') { upsertAgent(d); scheduleRender(); return; }
+    if (t === 'agents') { (d || []).forEach(upsertAgent); scheduleRender(); return; }
+    if (t === 'task') {
+      const prev = state.tasks.find(x => x.id === d.id);
+      upsertTask(d);
+      if (!prev || prev.status !== d.status) {
+        const kind = d.status === 'error' ? 'error' : d.status === 'done' ? 'ok' : 'info';
+        addEvent(kind, d.id + ' · ' + d.account + ': ' + d.status + (d.error ? ' — ' + d.error : ''));
+      }
+      scheduleRender();
+      return;
+    }
+    if (t === 'queue') { state.queue = d; scheduleRender(); return; }
+    if (t === 'quota') {
+      const a = state.agents.find(x => x.id === d.agent);
+      if (a) { a.quota = { ...a.quota, ...d }; scheduleRender(); }
+      return;
+    }
+    if (t === 'quota-warning') {
+      toast(`${d.agent}: израсходовано ${d.level}% квоты (${d.used}/${d.limit})`, 'warn');
+      addEvent('warn', `${d.agent}: ${d.level}% квоты`);
+      return;
+    }
+    if (t === 'quota-limit') {
+      toast(`${d.agent}: лимит. Очередь будет перенесена.`, 'bad');
+      addEvent('error', `${d.agent}: limit до ${fmtClock(d.until)}`);
+      return;
+    }
+    if (t === 'queue-move') {
+      toast(`Задача ${d.taskId}: ${d.from} → ${d.to}`, 'warn');
+      addEvent('warn', `перенос ${d.taskId}: ${d.from} → ${d.to}`);
+      return;
+    }
+    if (t === 'task-output') {
+      const id = d.taskId;
+      const add = (d.kind === 'text' ? '' : '[' + d.kind + '] ') + (d.text || '');
+      state.live[id] = ((state.live[id] || '') + add + (d.kind === 'text' ? '' : '\n')).slice(-220000);
+      if (state.drawer && state.drawer.id === id) scheduleDrawerOutput();
+      if (['tool', 'error', 'meta', 'stderr'].includes(d.kind)) addEvent(d.kind === 'error' ? 'error' : d.kind === 'tool' ? 'tool' : 'info', id + ': ' + String(d.text).split('\n')[0].slice(0, 180));
+      return;
+    }
+    if (t === 'task-step' || t === 'task-tool') {
+      const task = state.tasks.find(x => x.id === d.taskId);
+      if (task) {
+        if (t === 'task-step') { task.steps = (task.steps || 0) + 1; task.tokens = (task.tokens || 0) + (Number(d.tokens && (d.tokens.total || d.tokens.input + d.tokens.output)) || 0); }
+        else { task.tool = d.tool; task.toolStatus = d.status; }
+        scheduleRender();
+      }
+      return;
+    }
+    if (t === 'mcp-verify') {
+      toast(`MCP ${d.id}/${d.agent}: ${d.ok ? 'ok, инструментов ' + d.toolCount : 'ошибка: ' + (d.error || '')}`, d.ok ? 'ok' : 'bad');
+      if (state.modalKind === 'mcp') refreshMcpModal().catch(() => {});
+      return;
+    }
+    if (t === 'overlap') {
+      toast(`Пересечение файлов в ${d.taskId}: ` + (d.overlaps || []).map(o => o.task).join(', '), 'warn');
+      addEvent('warn', 'пересечение файлов: ' + d.taskId);
+      return;
+    }
+    if (t === 'auth') {
+      for (const [aid, info] of Object.entries(d || {})) {
+        const a = state.agents.find(x => x.id === aid);
+        if (a) a.auth = { ...(a.auth || {}), ...info };
+      }
+      scheduleRender();
+      return;
+    }
+    if (t === 'settings') { if (d.theme) themeApply(d.theme); return; }
+    if (t === 'git-tests') { addEvent('ok', 'git-идентичность проверена'); return; }
+  }
+
+  /* ---------- drawer ---------- */
+  function openDrawer(id) {
+    if (state.drawerCloseTimer) { clearTimeout(state.drawerCloseTimer); state.drawerCloseTimer = null; }
+    state.drawer = { id, tab: 'output', detail: null, diff: null, log: null };
+    $('#drawer').hidden = false;
+    $('#drawerBackdrop').hidden = false;
+    requestAnimationFrame(() => {
+      $('#drawer').classList.add('open');
+      $('#drawerBackdrop').classList.add('show');
+    });
+    renderDrawer();
+    loadDrawer(id).catch(e => toast(e.message, 'bad'));
+  }
+
+  function closeDrawer() {
+    const d = $('#drawer');
+    d.classList.remove('open');
+    $('#drawerBackdrop').classList.remove('show');
+    state.drawerCloseTimer = setTimeout(() => {
+      if (!state.drawer) { d.hidden = true; $('#drawerBackdrop').hidden = true; }
+      state.drawerCloseTimer = null;
+    }, 240);
+    state.drawer = null;
+  }
+
+  async function loadDrawer(id) {
+    const [detail, log] = await Promise.all([
+      api('/api/tasks/' + encodeURIComponent(id)),
+      api('/api/tasks/' + encodeURIComponent(id) + '/log').catch(() => ({ log: '' }))
+    ]);
+    if (!state.drawer || state.drawer.id !== id) return;
+    state.drawer.detail = detail;
+    state.drawer.log = log.log || '';
+    if (!state.live[id] && state.drawer.log) state.live[id] = state.drawer.log;
+    upsertTask(detail.task);
+    renderDrawer();
+  }
+
+  function scheduleDrawerOutput() {
+    if (state.outputPending) return;
+    state.outputPending = true;
+    requestAnimationFrame(() => {
+      state.outputPending = false;
+      if (state.drawer && state.drawer.tab === 'output') renderDrawerOutput();
+    });
+  }
+
+  function renderDrawerOutput() {
+    const pre = $('#drawerOutput');
+    if (!pre || !state.drawer) return;
+    const text = state.live[state.drawer.id] || (state.drawer.detail && state.drawer.detail.task && state.drawer.detail.task.output) || 'Ожидание вывода…';
+    const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60;
+    pre.textContent = text;
+    if (nearBottom) pre.scrollTop = pre.scrollHeight;
+  }
+
+  function renderDrawer() {
+    const d = state.drawer;
+    if (!d) return;
+    const task = (d.detail && d.detail.task) || state.tasks.find(t => t.id === d.id);
+    if (!task) {
+      $('#drawerTitle').textContent = d.id;
+      $('#drawerStatus').textContent = 'задача не найдена';
+      $('#drawerStatus').className = 'status-pill';
+      $('#drawerSub').textContent = '—';
+      $('#drawerMeta').innerHTML = '';
+      $('#drawerActions').innerHTML = '<button class="btn ghost" data-daction="close">Закрыть</button>';
+      return;
+    }
+    const st = task.status;
+    $('#drawerStatus').className = 'status-pill ' + esc(st);
+    $('#drawerStatus').textContent = st === 'running' ? 'работает' : st === 'queued' ? 'очередь' : st === 'done' ? 'готово' : st === 'cancelled' ? 'отменено' : 'ошибка';
+    $('#drawerTitle').textContent = task.title || task.prompt || task.id;
+    $('#drawerSub').textContent = `${task.id} · ${task.account} · ${fmtDateTime(task.createdAt)}` + (task.endedAt ? ' · ' + fmtDur(task.durationMs) : '');
+    const git = d.detail && d.detail.git;
+    $('#drawerMeta').innerHTML = [
+      ['роль', task.role || 'code'],
+      ['модель', (task.model || 'по профилю').replace(/^kilo\//, '') + (task.variant ? ' · ' + task.variant : '')],
+      ['проект', task.project],
+      ['worktree', task.worktree ? (task.branch || 'да') : 'нет'],
+      ['шаги', String(task.steps || 0)],
+      ['чекпоинт', String(task.checkpointStep || 0) + (task.retryCount ? ' · повтор ' + task.retryCount : '')],
+      ['токены', fmtNum(task.tokens || 0)],
+      ['session', task.sessionID || '—'],
+      ['pid', task.pid || '—']
+    ].map(([k, v]) => `<span class="meta-chip">${esc(k)} <b>${esc(v)}</b></span>`).join('') +
+      (task.error ? `<span class="meta-chip" style="color:var(--red)">ошибка <b>${esc(task.error)}</b></span>` : '') +
+      (task.error && isFreeOverload(task.error) ? `<span class="meta-chip" style="color:var(--amber)">${FREE_OVERLOAD_TEXT}</span>` : '') +
+      (git && git.overlaps && git.overlaps.length ? `<span class="meta-chip" style="color:var(--amber)">пересечение <b>${git.overlaps.map(o => o.task).join(', ')}</b></span>` : '');
+    const canCancel = ['queued', 'running'].includes(st);
+    const canRetry = ['done', 'error', 'cancelled'].includes(st);
+    const canErrorActions = st === 'error';
+    const canGit = task.worktree && task.worktreeDir && ['done', 'error'].includes(st);
+    $('#drawerActions').innerHTML = [
+      canCancel ? `<button class="btn danger" data-daction="cancel">Отменить</button>` : '',
+      canErrorActions ? `<button class="btn" data-daction="retry-step">Повторить шаг</button><button class="btn" data-daction="continue-from">Продолжить с этого места</button><button class="btn" data-daction="skip-step">Пропустить шаг</button><button class="btn" data-daction="change-model-retry">Сменить модель и повторить</button>` : '',
+      canRetry ? `<button class="btn" data-daction="retry">Повторить задачу</button>` : '',
+      canGit ? `<button class="btn ok" data-daction="merge">Merge</button><button class="btn" data-daction="rebase">Rebase</button><button class="btn danger" data-daction="discard">Discard</button>` : '',
+      canCancel ? `<button class="btn danger" data-daction="stop">Остановить</button>` : '',
+      `<button class="btn ghost" data-daction="tui">Терминал ${esc(task.account)}</button>`,
+      `<button class="btn ghost" data-daction="copy">Копировать вывод</button>`,
+      `<span style="flex:1"></span><button class="btn ghost" data-daction="close">Закрыть</button>`
+    ].join('');
+    $$('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === d.tab));
+    $('#drawerOutput').hidden = d.tab !== 'output';
+    $('#drawerDiff').hidden = d.tab !== 'diff';
+    $('#drawerLog').hidden = d.tab !== 'log';
+    if (d.tab === 'output') renderDrawerOutput();
+    if (d.tab === 'log') $('#drawerLog').textContent = d.log || 'Лог пуст.';
+    if (d.tab === 'diff') renderDiff();
+  }
+
+  function renderDiff() {
+    const d = state.drawer;
+    const root = $('#drawerDiff');
+    if (!d) return;
+    if (!d.diff) {
+      root.innerHTML = '<div class="empty">Загрузка diff…</div>';
+      api('/api/tasks/' + encodeURIComponent(d.id) + '/diff').then(r => {
+        if (!state.drawer || state.drawer.id !== d.id) return;
+        state.drawer.diff = r;
+        renderDiff();
+      }).catch(e => { root.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; });
+      return;
+    }
+    const r = d.diff;
+    const files = (r.numstat || []).map(f => `<div class="diff-file"><span>${esc(f.file)}</span><span><span class="add">+${f.added}</span> <span class="del">−${f.deleted}</span></span></div>`).join('');
+    root.innerHTML = `
+      <div class="meta-chip">ветка <b>${esc(r.branch || '—')}</b></div>
+      <div class="diff-stat">${esc(r.stat || 'Изменений нет.')}</div>
+      ${r.overlaps && r.overlaps.length ? `<div class="overlap">Пересечение файлов: ${esc(r.overlaps.map(o => o.task + ' (' + o.files.join(', ') + ')').join('; '))}</div>` : ''}
+      <div class="diff-files">${files || '<div class="empty">Изменённых файлов нет.</div>'}</div>
+      ${(r.commits && r.commits.length) ? `<div class="section-label">Коммиты</div><div class="diff-stat">${esc(r.commits.join('\n'))}</div>` : ''}
+      <div class="hint">Папка: ${esc(r.dir || '')}</div>`;
+  }
+
+  async function drawerAction(action) {
+    const d = state.drawer;
+    if (!d) return;
+    const task = state.tasks.find(t => t.id === d.id) || (d.detail && d.detail.task);
+    if (!task) return;
+    try {
+      if (action === 'close') return closeDrawer();
+      if (action === 'copy') {
+        await navigator.clipboard.writeText(state.live[d.id] || task.output || '');
+        toast('Вывод скопирован', 'ok');
+        return;
+      }
+      if (action === 'tui') {
+        const r = await api('/api/agents/' + encodeURIComponent(task.account) + '/tui', { method: 'POST', body: {} });
+        toast('TUI открыт (' + r.method + ')', 'ok');
+        return;
+      }
+      if (action === 'retry') {
+        const r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/retry', { method: 'POST' });
+        toast('Создана задача ' + r.task.id, 'ok');
+        closeDrawer();
+        openDrawer(r.task.id);
+        return;
+      }
+      if (action === 'retry-step') {
+        const r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/retry-step', { method: 'POST' });
+        toast('Создана задача ' + r.task.id, 'ok');
+        closeDrawer();
+        openDrawer(r.task.id);
+        return;
+      }
+      if (action === 'continue-from') {
+        const step = prompt('С какого шага продолжить? (0 = начало)', task.checkpointStep || 0);
+        if (step === null) return;
+        const r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/continue-from', { method: 'POST', body: { step: Number(step) } });
+        toast('Создана задача ' + r.task.id, 'ok');
+        closeDrawer();
+        openDrawer(r.task.id);
+        return;
+      }
+      if (action === 'skip-step') {
+        if (!confirm('Пропустить текущий шаг и продолжить?')) return;
+        const _r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/skip-step', { method: 'POST' });
+        toast('Шаг пропущен', 'warn');
+        await refresh();
+        await loadDrawer(task.id);
+      }
+      if (action === 'change-model-retry') {
+        const model = prompt('Введи модель (CLI ID, напр. particle-1:free):', task.model || '');
+        if (!model) return;
+        const variant = prompt('Вариант reasoning (опционально):', task.variant || '');
+        const r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/change-model-retry', { method: 'POST', body: { model, variant } });
+        toast('Создана задача ' + r.task.id, 'ok');
+        closeDrawer();
+        openDrawer(r.task.id);
+        return;
+      }
+      if (action === 'stop') {
+        if (!confirm('Остановить задачу ' + task.id + '?')) return;
+        const _r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/stop', { method: 'POST' });
+        toast('Остановка отправлена', 'warn');
+      }
+      if (action === 'cancel') {
+        if (!confirm('Отменить задачу ' + task.id + '?')) return;
+        await api('/api/tasks/' + encodeURIComponent(task.id) + '/cancel', { method: 'POST' });
+        toast('Отмена отправлена', 'warn');
+      }
+      if (action === 'merge') {
+        if (!confirm('Слить ' + (task.branch || task.id) + ' в текущую ветку проекта?')) return;
+        const r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/merge', { method: 'POST', body: {} });
+        toast('Merge выполнен', 'ok');
+        state.drawer.diff = null;
+        await loadDrawer(task.id);
+        return r;
+      }
+      if (action === 'rebase') {
+        const r = await api('/api/tasks/' + encodeURIComponent(task.id) + '/rebase', { method: 'POST', body: {} });
+        toast('Rebase выполнен', 'ok');
+        state.drawer.diff = null;
+        await loadDrawer(task.id);
+        return r;
+      }
+      if (action === 'discard') {
+        if (!confirm('Удалить worktree и ветку ' + (task.branch || task.id) + '? Изменения будут потеряны.')) return;
+        await api('/api/tasks/' + encodeURIComponent(task.id) + '/discard', { method: 'POST', body: {} });
+        toast('Worktree удалён', 'warn');
+        state.drawer.diff = null;
+        await loadDrawer(task.id);
+        return;
+      }
+      await refresh();
+      await loadDrawer(task.id);
+    } catch (e) { toast(e.message, 'bad'); }
+  }
+
+  /* ---------- modals ---------- */
+  function openModal(opts) {
+    const root = $('#modalRoot');
+    state.modalKind = opts.kind || '';
+    root.innerHTML = `<div class="modal ${opts.size || ''}">
+      <div class="modal-head"><div><h2>${esc(opts.title)}</h2>${opts.subtitle ? '<p>' + esc(opts.subtitle) + '</p>' : ''}</div><button class="btn icon" data-modal-close>✕</button></div>
+      <div class="modal-body">${opts.body || ''}</div>
+      ${opts.foot ? '<div class="modal-foot">' + opts.foot + '</div>' : ''}
+    </div>`;
+    root.hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (opts.onMount) opts.onMount(root);
+    return root;
+  }
+
+  function closeModal() {
+    $('#modalRoot').hidden = true;
+    $('#modalRoot').innerHTML = '';
+    state.modalKind = '';
+    document.body.style.overflow = '';
+  }
+
+  async function openModelsModal() {
+    let cat;
+    try { cat = await api('/api/models'); }
+    catch (e) { toast(e.message, 'bad'); return; }
+    state.catalog = cat;
+    fillModelSelect();
+    const presetHtml = cat.presets.map(p => `<button class="preset" data-preset="${esc(p.role)}">
+      <b>${esc(p.roleName)}</b><span>${esc(p.hint)}</span>
+      <code>${esc((p.model || '—').replace(/^kilo\//, ''))}${p.variant ? ' · ' + esc(p.variant) : ''}</code>
+      <span>${p.free ? 'free' : 'paid'}${p.train ? ' · may train' : ''}</span>
+    </button>`).join('');
+    const body = `
+      <div class="section-label">Пресеты ролей — применяются к выбранным аккаунтам</div>
+      <div class="preset-grid">${presetHtml || '<div class="empty">Каталог пуст</div>'}</div>
+      <div class="section-label">Аккаунты для применения</div>
+      <div class="targets" id="modalAccounts">${ACCOUNTS.map(a => `<button class="seg active" data-macc="${a}">${a.replace('account', 'A')}</button>`).join('')}</div>
+      <div class="section-label">Каталог моделей <span class="hint">${cat.count} · free ${cat.freeCount} · ${esc(fmtDateTime(cat.at))}</span></div>
+      <div class="model-toolbar">
+        <input type="search" id="modelSearch" placeholder="Поиск по названию или id…" autocomplete="off">
+        <label class="check"><input type="checkbox" id="onlyFree" checked> free</label>
+        <label class="check"><input type="checkbox" id="onlyTrain"> may train</label>
+        <button class="btn small ghost" id="refreshModels">Обновить</button>
+      </div>
+      <div class="model-list" id="modelList"></div>`;
+    openModal({ kind: 'models', title: 'Модели', subtitle: cat.error || 'Живой каталог ai-gateway + kilo models. Варианты reasoning применяются вместе с моделью.', body, size: 'wide' });
+    state.modalAccounts = new Set(ACCOUNTS);
+    const draw = () => {
+      const q = ($('#modelSearch').value || '').toLowerCase();
+      const free = $('#onlyFree').checked;
+      const train = $('#onlyTrain').checked;
+      const list = cat.models.filter(m => (!free || m.free) && (!train || m.train) && (!q || (m.id + ' ' + m.name).toLowerCase().includes(q)));
+      $('#modelList').innerHTML = list.slice(0, 300).map(m => `<div class="model-row">
+        <div style="min-width:0"><div class="mname">${esc(m.name)}</div><div class="mid" title="${esc(m.id)}">${esc(m.id)}</div></div>
+        <div class="model-tags">
+          ${m.free ? '<span class="chip green">free</span>' : '<span class="chip">paid</span>'}
+          ${m.train ? '<span class="chip amber" title="Провайдер может обучаться на промптах">may train</span>' : ''}
+          ${m.context ? '<span class="chip">' + Math.round(m.context / 1000) + 'k</span>' : ''}
+          ${m.variants.length ? `<select class="compact" data-mvariant="${esc(m.cli)}"><option value="">var: —</option>${m.variants.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select>` : ''}
+          <button class="btn small" data-mset="${esc(m.cli)}">Применить</button>
+        </div>
+      </div>`).join('') || '<div class="empty">Ничего не найдено.</div>';
+    };
+    draw();
+    $('#modelSearch').addEventListener('input', draw);
+    $('#onlyFree').addEventListener('change', draw);
+    $('#onlyTrain').addEventListener('change', draw);
+    $('#refreshModels').addEventListener('click', async () => {
+      try { cat = await api('/api/models?refresh=1'); state.catalog = cat; fillModelSelect(); draw(); toast('Каталог обновлён: ' + cat.count, 'ok'); }
+      catch (e) { toast(e.message, 'bad'); }
+    });
+    $$('#modalAccounts .seg').forEach(btn => btn.addEventListener('click', () => {
+      const a = btn.dataset.macc;
+      if (state.modalAccounts.has(a)) state.modalAccounts.delete(a); else state.modalAccounts.add(a);
+      btn.classList.toggle('active', state.modalAccounts.has(a));
+    }));
+    $$('[data-preset]').forEach(btn => btn.addEventListener('click', async () => {
+      const accounts = Array.from(state.modalAccounts);
+      if (!accounts.length) return toast('Выбери аккаунты', 'warn');
+      try {
+        const r = await api('/api/models/apply', { method: 'POST', body: { role: btn.dataset.preset, accounts } });
+        toast(`Пресет ${r.role}: ${r.model}${r.variant ? ' · ' + r.variant : ''} → ${accounts.join(', ')}`, 'ok');
+        await refresh();
+      } catch (e) { toast(e.message, 'bad'); }
+    }));
+    $$('[data-mset]').forEach(btn => btn.addEventListener('click', async () => {
+      const accounts = Array.from(state.modalAccounts);
+      if (!accounts.length) return toast('Выбери аккаунты', 'warn');
+      const sel = document.querySelector('[data-mvariant="' + CSS.escape(btn.dataset.mset) + '"]');
+      try {
+        await api('/api/models/set', { method: 'POST', body: { model: btn.dataset.mset, variant: sel ? sel.value || null : null, accounts } });
+        toast('Модель применена: ' + accounts.join(', '), 'ok');
+        await refresh();
+      } catch (e) { toast(e.message, 'bad'); }
+    }));
+  }
+
+  async function openMcpModal() {
+    state.mcpAccounts = new Set(ACCOUNTS);
+    state.mcpAgent = state.mcpAgent || 'account1';
+    openModal({ kind: 'mcp', title: 'MCP-серверы', subtitle: 'Применяются в конфиг профиля. Hub добавляется всегда.', body: '<div id="mcpBody" class="empty">Загрузка…</div>' });
+    await refreshMcpModal();
+  }
+
+  async function refreshMcpModal() {
+    if ($('#modalRoot').hidden) return;
+    let data;
+    try { data = await api('/api/mcp?agent=' + encodeURIComponent(state.mcpAgent)); }
+    catch (e) { const b = $('#mcpBody'); if (b) b.textContent = e.message; return; }
+    state.mcp = data;
+    const rows = data.servers.map(s => `<div class="mcp-row" data-mcp-row="${esc(s.id)}">
+      <input type="checkbox" ${s.selected ? 'checked' : ''} data-mcp-check="${esc(s.id)}" ${s.always ? 'disabled title="Hub обязателен"' : ''}>
+      <div style="min-width:0">
+        <div class="mcp-name">${esc(s.name)} <span class="chip">${esc(s.id)}</span>${s.builtin ? '<span class="chip">built-in</span>' : '<span class="chip accent">свой</span>'}${s.missing.length ? '<span class="chip red">нет: ' + esc(s.missing.join(', ')) + '</span>' : ''}</div>
+        <div class="mcp-desc">${esc(s.description)}</div>
+        <div class="mcp-cmd" title="${esc((s.command || []).join(' ') || s.url || '')}">${esc((s.command || []).join(' ') || s.url || '')}</div>
+        <div class="mcp-result" data-mcp-result="${esc(s.id)}"></div>
+      </div>
+      <div class="mcp-actions">
+        ${s.missing.length ? `<button class="btn small warn" data-mcp-install="${esc(s.id)}">Установить</button>` : ''}
+        <button class="btn small ghost" data-mcp-verify="${esc(s.id)}">Проверить</button>
+        ${!s.builtin ? `<button class="btn small danger" data-mcp-remove="${esc(s.id)}">Удалить</button>` : ''}
+      </div>
+    </div>`).join('');
+    const body = `
+      <div class="mcp-account">
+        <span class="hint">Аккаунт для проверки:</span>
+        <select id="mcpAgent">${ACCOUNTS.map(a => `<option value="${a}" ${a === state.mcpAgent ? 'selected' : ''}>${a}</option>`).join('')}</select>
+        <span class="hint">Зависимости: ${Object.entries(data.tools).filter(([, v]) => v).map(([k]) => k).join(', ') || '—'}</span>
+      </div>
+      <div class="section-label">Серверы</div>
+      <div class="mcp-list">${rows}</div>
+      <div class="section-label">Применить к аккаунтам</div>
+      <div class="targets" id="mcpAccounts">${ACCOUNTS.map(a => `<button class="seg ${state.mcpAccounts.has(a) ? 'active' : ''}" data-macc2="${a}">${a.replace('account', 'A')}</button>`).join('')}</div>
+      <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn primary" id="mcpApply">Применить отмеченные</button>
+        <span class="hint">Hub включён всегда. Проверка запускает сервер и запрашивает tools/list.</span>
+      </div>
+      <div class="section-label">Свой сервер</div>
+      <div class="form-grid">
+        <label class="field"><span>ID</span><input id="cmId" placeholder="my-server"></label>
+        <label class="field"><span>Имя</span><input id="cmName" placeholder="My Server"></label>
+        <label class="field full"><span>Команда (локальный)</span><input id="cmCmd" placeholder="npx -y my-mcp-package"></label>
+        <label class="field full"><span>URL (удалённый, вместо команды)</span><input id="cmUrl" placeholder="https://example.com/mcp"></label>
+        <label class="field full"><span>Описание</span><input id="cmDesc" placeholder="Что умеет сервер"></label>
+      </div>
+      <div style="margin-top:8px"><button class="btn" id="cmAdd">Добавить сервер</button></div>`;
+    const holder = $('#mcpBody');
+    if (!holder) return;
+    holder.className = '';
+    holder.innerHTML = body;
+    $('#mcpAgent').addEventListener('change', async (e) => { state.mcpAgent = e.target.value; await refreshMcpModal(); });
+    $$('[data-macc2]').forEach(btn => btn.addEventListener('click', () => {
+      const a = btn.dataset.macc2;
+      if (state.mcpAccounts.has(a)) state.mcpAccounts.delete(a); else state.mcpAccounts.add(a);
+      btn.classList.toggle('active', state.mcpAccounts.has(a));
+    }));
+    $('#mcpApply').addEventListener('click', async () => {
+      const ids = $$('[data-mcp-check]').filter(x => x.checked && !x.disabled).map(x => x.dataset.mcpCheck);
+      const accounts = Array.from(state.mcpAccounts);
+      if (!accounts.length) return toast('Выбери аккаунты', 'warn');
+      try {
+        await api('/api/mcp/apply', { method: 'POST', body: { ids, accounts } });
+        toast('MCP применены: ' + accounts.join(', '), 'ok');
+        await refresh();
+        await refreshMcpModal();
+      } catch (e) { toast(e.message, 'bad'); }
+    });
+    $$('[data-mcp-verify]').forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.mcpVerify;
+      const out = $('[data-mcp-result="' + CSS.escape(id) + '"]');
+      btn.disabled = true; btn.textContent = 'Проверка…';
+      if (out) { out.className = 'mcp-result'; out.textContent = 'Запускаю сервер и tools/list…'; }
+      try {
+        const r = await api('/api/mcp/verify', { method: 'POST', body: { id, agent: state.mcpAgent }, timeout: 180000 });
+        const res = r.result;
+        if (out) {
+          out.className = 'mcp-result ' + (res.ok ? 'ok' : 'bad');
+          out.textContent = res.ok
+            ? 'ok · инструментов ' + res.toolCount + (res.tools.length ? ': ' + res.tools.map(t => t.name).join(', ') : '') + (res.kiloState ? ' · kilo: ' + res.kiloState : '')
+            : 'ошибка: ' + (res.error || '') + (res.kiloState ? ' · kilo: ' + res.kiloState : '');
+        }
+        toast('MCP ' + id + ': ' + (res.ok ? 'ok' : 'ошибка'), res.ok ? 'ok' : 'bad');
+      } catch (e) { if (out) { out.className = 'mcp-result bad'; out.textContent = e.message; } toast(e.message, 'bad'); }
+      btn.disabled = false; btn.textContent = 'Проверить';
+    }));
+    $$('[data-mcp-install]').forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.mcpInstall;
+      btn.disabled = true; btn.textContent = 'Установка…';
+      try {
+        const r = await api('/api/mcp/install', { method: 'POST', body: { id }, timeout: 900000 });
+        toast((r.ok ? 'Установлено: ' : 'Ошибка: ') + id, r.ok ? 'ok' : 'bad');
+        addEvent(r.ok ? 'ok' : 'error', 'MCP install ' + id + ': ' + (r.log || '').split('\n').slice(-2).join(' '));
+        await refreshMcpModal();
+      } catch (e) { toast(e.message, 'bad'); }
+      btn.disabled = false; btn.textContent = 'Установить';
+    }));
+    $$('[data-mcp-remove]').forEach(btn => btn.addEventListener('click', async () => {
+      if (!confirm('Удалить свой MCP-сервер ' + btn.dataset.mcpRemove + '?')) return;
+      try { await api('/api/mcp/custom/' + encodeURIComponent(btn.dataset.mcpRemove), { method: 'DELETE', body: { agent: state.mcpAgent || 'account1' } }); toast('Удалён', 'warn'); await refreshMcpModal(); }
+      catch (e) { toast(e.message, 'bad'); }
+    }));
+    $('#cmAdd').addEventListener('click', async () => {
+      const body = { id: $('#cmId').value.trim(), name: $('#cmName').value.trim(), command: $('#cmCmd').value.trim(), url: $('#cmUrl').value.trim(), description: $('#cmDesc').value.trim(), agent: state.mcpAgent || 'account1' };
+      try { await api('/api/mcp/custom', { method: 'POST', body }); toast('Сервер добавлен', 'ok'); await refreshMcpModal(); }
+      catch (e) { toast(e.message, 'bad'); }
+    });
+  }
+
+  // eslint-disable-next-line no-unused-vars -- called from the quota modal action handler below
+  function openQuotaModal() {
+    const cards = state.agents.map(a => {
+      const q = a.quota || {};
+      return `<div class="quota-card" data-qcard="${esc(a.id)}">
+        <h3>${esc(a.id)} <span class="status-pill ${statusOf(a)}">${STATUS_TEXT[statusOf(a)]}</span>
+          <span class="hint">${q.used}/${q.limit} · остаток ${q.remaining} · измерено ${q.measured} (БД ${q.dbCount} + live ${q.liveCount})</span></h3>
+        <div class="q-row">
+          <label class="field"><span>Лимит</span><input type="number" min="1" value="${q.limit || 200}" data-q="limit"></label>
+          <label class="field"><span>Час сброса</span><input type="number" min="0" max="23" value="${q.resetHour || 0}" data-q="reset"></label>
+          <label class="field"><span>Offset</span><input type="number" value="${q.offset || 0}" data-q="offset"></label>
+          <label class="field"><span>Реальный остаток</span><input type="number" min="0" placeholder="для калибровки" data-q="cal"></label>
+        </div>
+        <div class="q-actions">
+          <button class="btn small" data-qact="set-limit">Лимит</button>
+          <button class="btn small" data-qact="set-reset">Час</button>
+          <button class="btn small" data-qact="set-offset">Offset</button>
+          <button class="btn small ok" data-qact="calibrate">Калибровать</button>
+          <button class="btn small" data-qact="adjust" data-delta="-1">−1</button>
+          <button class="btn small" data-qact="adjust" data-delta="1">+1</button>
+          <button class="btn small warn" data-qact="reset">Сбросить счётчик</button>
+          <button class="btn small ghost" data-qact="clear">Снять limit</button>
+        </div>
+        <div class="hint" style="margin-top:6px">${q.calibration ? 'Калибровка: ' + esc(fmtDateTime(q.calibration.at)) + ' · реальный остаток ' + q.calibration.realRemaining : 'Калибровка не задана'} · окно с ${esc(fmtClock(q.windowStart))}${q.dbError ? ' · БД: ' + esc(q.dbError) : ''}</div>
+      </div>`;
+    }).join('');
+    openModal({
+      kind: 'quota', title: 'Квоты', size: 'wide',
+      subtitle: 'Счётчик = assistant-сообщения с токенами в kilo.db + live step_finish. Offset позволяет сверить с реальным остатком.',
+      body: `<div class="quota-grid">${cards}</div>`,
+      onMount: (root) => {
+        root.addEventListener('click', async (e) => {
+          const btn = e.target.closest('[data-qact]');
+          if (!btn) return;
+          const card = btn.closest('[data-qcard]');
+          const agent = card.dataset.qcard;
+          const action = btn.dataset.qact;
+          const val = (name) => Number(card.querySelector('[data-q="' + name + '"]').value);
+          let value;
+          if (action === 'set-limit') value = val('limit');
+          else if (action === 'set-reset') value = val('reset');
+          else if (action === 'set-offset') value = val('offset');
+          else if (action === 'calibrate') {
+            const raw = card.querySelector('[data-q="cal"]').value.trim();
+            if (raw === '') return toast('Укажи реальный остаток для калибровки', 'warn');
+            value = Number(raw);
+          }
+          else if (action === 'adjust') value = Number(btn.dataset.delta) || 0;
+          try {
+            await api('/api/quota/' + encodeURIComponent(agent), { method: 'POST', body: { action, value } });
+            await refresh();
+            closeModal();
+            openQuotaModal();
+            toast(agent + ': квота обновлена', 'ok');
+          } catch (err) { toast(err.message, 'bad'); }
+        });
+      }
+    });
+  }
+
+  function openSettingsModal() {
+    const s = state.snap;
+    if (!s) return;
+    const gt = (s.git && s.git.test && s.git.test.tests) || {};
+    const gitRows = ACCOUNTS.map(a => {
+      const t = gt[a];
+      if (!t) return `<div><span class="hint">${a}: не проверялось</span></div>`;
+      return `<div class="git-test"><span class="${t.ok ? 'ok' : 'bad'}">${a}: ${t.ok ? 'ok' : 'ошибка'} · ${esc(t.name || '')} &lt;${esc(t.email || '')}&gt;${t.ok ? '' : ' — ' + esc(t.error || '')}</span></div>`;
+    }).join('');
+    const authRows = state.agents.map(a => {
+      const au = a.auth || {};
+      const ml = authOf(a);
+      return `<div class="auth-setting"><span class="auth-badge ${ml.kind}" title="${esc(au.error || '')}"><span class="auth-dot"></span>${esc(ml.text)}</span>
+        <span class="hint">${esc(a.id)}${au.ok && au.mode === 'inference' ? ' · проверен реальным запросом' : ''}${au.expiresAt ? ' · до ' + esc(fmtDateTime(au.expiresAt)) : ''}</span>
+        ${ml.needLogin ? `<button class="link" data-login="${esc(a.id)}">Войти</button>` : ''}
+        <button class="link" data-auth-check="${esc(a.id)}">Проверить</button></div>`;
+    }).join('');
+    openModal({
+      kind: 'settings', title: 'Настройки', subtitle: 'Пульт слушает только 127.0.0.1. Секреты не отображаются.',
+      body: `
+        <div class="form-grid">
+          <label class="field"><span>Тема</span><select id="setTheme"><option value="dark" ${state.theme === 'dark' ? 'selected' : ''}>Тёмная</option><option value="light" ${state.theme === 'light' ? 'selected' : ''}>Светлая</option></select></label>
+          <label class="field"><span>Таймаут задачи, мин</span><input type="number" id="setTimeout" min="1" max="600" value="${esc(s.settings.taskTimeoutMin || 45)}"></label>
+          <label class="check full"><input type="checkbox" id="setWorktree" ${s.settings.autoWorktree !== false ? 'checked' : ''}> <span>Автоматически создавать worktree</span></label>
+          <label class="check full"><input type="checkbox" id="setAscii" ${state.asciiEnabled ? 'checked' : ''}> <span>ASCII-фон (живой шум)</span></label>
+        </div>
+        <div class="section-label">Сервер</div>
+        <dl class="kv">
+          <dt>URL</dt><dd>${esc(s.server.url)}</dd>
+          <dt>Версия / pid</dt><dd>${esc(s.server.version)} / ${s.server.pid}</dd>
+          <dt>Данные</dt><dd>${esc(s.server.home)}</dd>
+          <dt>Kilo</dt><dd>${esc(s.server.kilo.found ? s.server.kilo.path + ' (' + (s.server.kilo.version || '?') + ')' : s.server.kilo.error || 'не найден')}</dd>
+        </dl>
+        <div class="section-label">Авторизация (ai-gateway)</div>
+        <p class="hint">Достоверная проверка — один минимальный запрос инференса (max_tokens=1). Всего probe-запросов: <b>${fmtNum((s.authProbes && s.authProbes.total) || 0)}</b>. «Войти» открывает <code>kilo auth login</code> в изолированном профиле.</p>
+        <div class="auth-list">${authRows}</div>
+        <div class="section-label">Git-идентичность профилей</div>
+        <div class="git-test">${gitRows}</div>
+        <div class="section-label">Telegram уведомления</div>
+        <div id="tgSettings"></div>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <button class="btn" id="tgTest">Отправить тест</button>
+          <button class="btn" id="tgTestAll">Тест всех аккаунтов</button>
+          <button class="btn" id="tgSave">Сохранить настройки</button>
+          <button class="btn" id="tgImport">Импортировать из kilo-hub</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+          <button class="btn" id="setSync">Синхронизировать конфиги и AGENTS.md</button>
+          <button class="btn danger" id="setShutdown">Выключить</button>
+        </div>`,
+      onMount: async (_root) => {
+        $('#setTheme').addEventListener('change', async (e) => {
+          themeApply(e.target.value);
+          try { await api('/api/settings', { method: 'POST', body: { theme: state.theme } }); } catch {}
+        });
+        $('#setTimeout').addEventListener('change', async (e) => {
+          try { await api('/api/settings', { method: 'POST', body: { taskTimeoutMin: Number(e.target.value) || 45 } }); toast('Таймаут сохранён', 'ok'); } catch (err) { toast(err.message, 'bad'); }
+        });
+        $('#setWorktree').addEventListener('change', async (e) => {
+          try { await api('/api/settings', { method: 'POST', body: { autoWorktree: e.target.checked } }); } catch (err) { toast(err.message, 'bad'); }
+        });
+        $('#setAscii').addEventListener('change', (e) => {
+          asciiToggle(e.target.checked);
+        });
+        $('#setSync').addEventListener('click', async () => {
+          const b = $('#setSync'); b.disabled = true; b.textContent = 'Синхронизация…';
+          try {
+            const r = await api('/api/sync', { method: 'POST', timeout: 180000 });
+            toast('Конфиги и AGENTS.md обновлены', 'ok');
+            addEvent('ok', 'sync: ' + r.configs.map(c => c.agent).join(', '));
+            await refresh();
+          } catch (err) { toast(err.message, 'bad'); }
+          b.disabled = false; b.textContent = 'Синхронизировать конфиги и AGENTS.md';
+        });
+        // Telegram settings: load config and render BEFORE attaching listeners
+        // (otherwise #tgEnabled etc. do not exist yet and throw).
+        let tgCfg = null;
+        async function tgRefresh() {
+          try {
+            const r = await api('/api/telegram');
+            tgCfg = r.config;
+            const tgEl = document.getElementById('tgSettings');
+            if (tgEl) tgEl.innerHTML = tgHtml(tgCfg);
+          } catch (e) {
+            const tgEl = document.getElementById('tgSettings');
+            if (tgEl) tgEl.innerHTML = '<div class="hint">Не удалось загрузить настройки Telegram: ' + esc(e.message) + '</div>';
+          }
+        }
+        await tgRefresh();
+        // Read current form values and send them as one config patch.
+        function tgCollect() {
+          const chatRaw = ($('#tgChatId') && $('#tgChatId').value || '').trim();
+          const patch = { botTokens: Object.assign({}, (tgCfg && tgCfg.botTokens) || {}) };
+          if (chatRaw && chatRaw !== '••••••••') patch.chatId = chatRaw;
+          document.querySelectorAll('[data-tgtoken]').forEach(el => {
+            const val = (el.value || '').trim();
+            // Placeholder •••••••• means "keep existing token".
+            if (val && val !== '••••••••') patch.botTokens[el.dataset.tgtoken] = val;
+          });
+          const events = Object.assign({}, (tgCfg && tgCfg.events) || {});
+          document.querySelectorAll('[data-tgevent]').forEach(el => {
+            events[el.dataset.tgevent] = !!el.checked;
+          });
+          patch.events = events;
+          return patch;
+        }
+        async function tgSave(showToast) {
+          try {
+            const patch = tgCollect();
+            const r = await api('/api/telegram', { method: 'POST', body: patch });
+            tgCfg = r.config;
+            if (showToast) toast('Настройки Telegram сохранены', 'ok');
+            return true;
+          } catch (e) { if (showToast) toast(e.message, 'bad'); return false; }
+        }
+        $('#tgSave').addEventListener('click', () => tgSave(true));
+        $("#tgTest").addEventListener('click', async () => {
+          const sel = $('#tgTestAccount');
+          const account = sel && sel.value ? sel.value : null;
+          const b = $('#tgTest'); b.disabled = true; b.textContent = 'Отправка…';
+          try {
+            const r = await api('/api/telegram/test', { method: 'POST', body: account ? { account } : {} });
+            if (r.results) {
+              const bad = r.results.filter(x => !x.ok);
+              toast(bad.length
+                ? 'Ошибки: ' + bad.map(x => x.account + ' (' + (x.error || '?') + ')').join(', ')
+                : 'Тест отправлен от всех аккаунтов: ' + r.results.map(x => x.account).join(', '),
+                bad.length ? 'bad' : 'ok');
+            } else {
+              toast(r.ok ? 'Тест отправлен от ' + (account || 'всех аккаунтов') : 'Ошибка: ' + (r.error || r.results), r.ok ? 'ok' : 'bad');
+            }
+            await tgRefresh();
+          } catch (e) { toast(e.message, 'bad'); }
+          b.disabled = false; b.textContent = 'Отправить тест';
+        });
+        $("#tgTestAll").addEventListener('click', async () => {
+          const b = $('#tgTestAll'); b.disabled = true; b.textContent = 'Отправка…';
+          try {
+            const r = await api('/api/telegram/test-all', { method: 'POST', body: {} });
+            const bad = (r.results || []).filter(x => !x.ok);
+            toast(bad.length
+              ? 'Ошибки: ' + bad.map(x => x.account + ' (' + (x.error || '?') + ')').join(', ')
+              : 'Тест от всех аккаунтов: ' + (r.results || []).map(x => x.account).join(', '),
+              r.ok ? 'ok' : 'bad');
+            await tgRefresh();
+          } catch (e) { toast(e.message, 'bad'); }
+          b.disabled = false; b.textContent = 'Тест всех аккаунтов';
+        });
+        $("#tgEnabled").addEventListener('change', async (e) => {
+          try { await api('/api/telegram', { method: 'POST', body: { enabled: e.target.checked } }); if (tgCfg) tgCfg.enabled = e.target.checked; toast('Telegram: ' + (e.target.checked ? 'включён' : 'выключен'), 'ok'); } catch (err) { toast(err.message, 'bad'); }
+        });
+        $("#tgImport").addEventListener('click', async () => {
+          try {
+            const r = await api('/api/telegram/import', { method: 'POST' });
+            toast(r.ok
+              ? (r.imported ? 'Импортировано' : 'Изменений нет') + '; токен: ' + (r.hasToken ? 'есть' : 'нет') + ', chat id: ' + (r.hasChatId ? 'есть' : 'нет')
+              : 'Ошибка: ' + (r.error || '?'), r.ok ? 'ok' : 'bad');
+            await tgRefresh();
+          } catch (e) { toast(e.message, 'bad'); }
+        });
+        $('#setShutdown').addEventListener('click', async () => {
+          if (!confirm('Выключить пульта? Все запущенные задачи будут прерваны.')) return;
+          try { await api('/api/shutdown', { method: 'POST' }); toast('Пульт выключен', 'warn'); } catch {}
+        });
+      }
+    });
+  }
+
+  async function openAgentModal(agentId) {
+    const a = state.agents.find(x => x.id === agentId);
+    if (!a) return;
+    if (!state.catalog) { try { state.catalog = await api('/api/models'); } catch {} }
+    const models = (state.catalog && state.catalog.models) || [];
+    const freeModels = models.filter(m => m.free);
+    const opts = ['<option value="">По профилю</option>'].concat(freeModels.map(m => `<option value="${esc(m.cli)}" ${a.model === m.cli ? 'selected' : ''}>${esc(m.name)}${m.free ? ' · free' : ''}</option>`)).join('');
+    const variants = a.model ? (models.find(m => m.cli === a.model) || {}).variants || [] : [];
+    // Provider bindings are hidden in 1.0.0 (feature flag off by default).
+    const providersOn = !!(state.features && state.features.providers);
+    let providerBindings = [];
+    let providersList = { providers: [] };
+    if (providersOn) {
+      try { const r = await api('/api/agents/' + encodeURIComponent(agentId) + '/providers'); providerBindings = r.bindings || []; } catch {}
+      providersList = await api('/api/providers').catch(() => ({ providers: [] }));
+    }
+    const providerOpts = (providersList.providers || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${p.type})</option>`).join('');
+    const renderBindings = () => providerBindings.map(b => `
+      <div class="provider-binding" data-bid="${esc(b.id)}">
+        <span class="provider-info"><b>${esc(providersList.providers.find(p => p.id === b.providerId)?.name || b.providerId)}</b> · ${esc(b.model)} <span class="hint">priority ${b.priority}</span> <span class="chip ${b.keySet ? 'ok' : 'bad'}" title="${b.keySet ? 'Ключ задан (маска)' : 'Ключ не задан'}">${b.keySet ? '••••••••' : 'нет ключа'}</span> ${b.failedUntil && b.failedUntil > Date.now() ? '<span class="chip amber" title="Временно пропущен — выбран следующий провайдер">fallback</span>' : ''} ${b.enabled ? '<span class="chip ok">вкл</span>' : '<span class="chip bad">выкл</span>'}</span>
+        <div class="provider-actions">
+          <button class="btn ghost small" data-pv="verify" data-bid="${esc(b.id)}">Проверить ключ</button>
+          <button class="btn ghost small" data-pv="edit" data-bid="${esc(b.id)}">Изменить</button>
+          <button class="btn ghost small danger" data-pv="delete" data-bid="${esc(b.id)}">Удалить</button>
+        </div>
+      </div>
+    `).join('');
+    openModal({
+      kind: 'agent', title: 'Аккаунт ' + agentId, size: 'narrow',
+      subtitle: 'Профиль изолирован: config, data, state, cache внутри Kilohub.',
+      body: `<div class="form-grid">
+        <label class="field"><span>Роль</span><select id="agRole">${['code', 'reviewer', 'tester', 'docs', 'architect', 'fast'].map(r => `<option ${a.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label class="field"><span>Worktree</span><select id="agWt"><option value="1" ${a.worktree !== false ? 'selected' : ''}>включён</option><option value="0" ${a.worktree === false ? 'selected' : ''}>выключен</option></select></label>
+        <label class="field full"><span>Модель</span><select id="agModel">${opts}</select></label>
+        <label class="field full"><span>Вариант reasoning</span><select id="agVariant"><option value="">по умолчанию</option>${variants.map(v => `<option ${a.variant === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+        <label class="field full"><span>Проект (абсолютный путь)</span><input id="agProject" value="${esc(a.project || '')}"></label>
+      </div>
+      <div class="section-label">Авторизация</div>
+      ${authLineHtml(a)}
+      <div class="section-label">MCP</div>
+      <div class="targets">${(a.mcpSelected || []).map(m => `<span class="chip">${esc(m)}</span>`).join('') || '<span class="hint">нет</span>'}</div>
+      ${providersOn ? `
+      <div class="section-label">Провайдеры LLM</div>
+      <div class="provider-bindings-list">${providerBindings.length ? renderBindings() : '<div class="hint">Нет настроенных провайдеров. Добавьте ниже.</div>'}</div>
+      <div class="section-label">Добавить провайдера к аккаунту</div>
+      <div class="form-grid">
+        <label class="field"><span>Провайдер</span><select id="pvProvider">${providerOpts}</select></label>
+        <label class="field"><span>Модель</span><input id="pvModel" placeholder="CLI ID модели (например, particle-1:free)"></label>
+        <label class="field"><span>Приоритет</span><input type="number" id="pvPriority" value="0" min="-10" max="10"></label>
+        <label class="field"><span>API Key</span><div class="key-field"><input type="password" id="pvKey" placeholder="Ключ будет зашифрован и скрыт"><button type="button" class="btn ghost small" id="pvKeyToggle" title="Показать/скрыть ключ" aria-label="Показать ключ">👁</button></div></label>
+        <label class="check full"><input type="checkbox" id="pvEnabled" checked> <span>Включен</span></label>
+      </div>` : ''}
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <button class="btn" id="agTestGit">Проверить git</button>
+        <button class="btn ghost" id="agTui">Открыть TUI</button>
+        <button class="btn ghost" id="agMcp">Настроить MCP</button>
+        ${providersOn ? '<button class="btn" id="pvAdd">Добавить провайдера</button>' : ''}
+      </div>`,
+      foot: '<button class="btn" data-modal-close>Отмена</button><button class="btn primary" id="agSave">Сохранить</button>',
+      onMount: (root) => {
+        $('#agModel').addEventListener('change', () => {
+          const m = models.find(x => x.cli === $('#agModel').value);
+          $('#agVariant').innerHTML = '<option value="">по умолчанию</option>' + ((m && m.variants) || []).map(v => `<option>${esc(v)}</option>`).join('');
+        });
+        $('#agSave').addEventListener('click', async () => {
+          try {
+            await api('/api/agents/' + encodeURIComponent(agentId), { method: 'POST', body: {
+              role: $('#agRole').value,
+              model: $('#agModel').value || null,
+              variant: $('#agVariant').value || null,
+              project: $('#agProject').value.trim() || a.project,
+              worktree: $('#agWt').value === '1'
+            } });
+            toast(agentId + ': сохранено', 'ok');
+            closeModal();
+            await refresh();
+          } catch (e) { toast(e.message, 'bad'); }
+        });
+        $('#agTestGit').addEventListener('click', async () => {
+          try { const r = await api('/api/agents/' + encodeURIComponent(agentId) + '/test-git', { method: 'POST' }); toast('git: ' + (r.ok ? 'ok · ' + r.name + ' <' + r.email + '>' : 'ошибка: ' + r.error), r.ok ? 'ok' : 'bad'); }
+          catch (e) { toast(e.message, 'bad'); }
+        });
+        $('#agTui').addEventListener('click', async () => {
+          try { const r = await api('/api/agents/' + encodeURIComponent(agentId) + '/tui', { method: 'POST', body: {} }); toast('TUI открыт (' + r.method + ')', 'ok'); }
+          catch (e) { toast(e.message, 'bad'); }
+        });
+        $('#agMcp').addEventListener('click', () => { closeModal(); state.mcpAgent = agentId; openMcpModal(); });
+        // Providers handlers (only present when the feature flag is on)
+        if (providersOn) {
+        $('#pvKeyToggle').addEventListener('click', () => {
+          const el = $('#pvKey');
+          const show = el.type === 'password';
+          el.type = show ? 'text' : 'password';
+          $('#pvKeyToggle').setAttribute('aria-label', show ? 'Скрыть ключ' : 'Показать ключ');
+        });
+        $('#pvAdd').addEventListener('click', async () => {
+          const providerId = $('#pvProvider').value;
+          const model = $('#pvModel').value.trim();
+          const priority = Number($('#pvPriority').value) || 0;
+          const key = $('#pvKey').value;
+          const enabled = $('#pvEnabled').checked;
+          if (!providerId || !model) return toast('Выбери провайдера и укажи модель', 'warn');
+          try {
+            await api('/api/agents/' + encodeURIComponent(agentId) + '/providers', { method: 'POST', body: { providerId, model, priority, key, enabled } });
+            toast('Провайдер добавлен', 'ok');
+            await openAgentModal(agentId);
+          } catch (e) { toast(e.message, 'bad'); }
+        });
+        root.addEventListener('click', async (e) => {
+          const btn = e.target.closest('[data-pv]');
+          if (!btn) return;
+          const bid = btn.dataset.bid;
+          const action = btn.dataset.pv;
+          if (action === 'verify') {
+            try { const r = await api('/api/agents/' + encodeURIComponent(agentId) + '/providers/' + bid + '/verify', { method: 'POST' }); toast(r.ok ? 'Ключ валиден' : 'Ошибка: ' + r.error, r.ok ? 'ok' : 'bad'); } catch (e) { toast(e.message, 'bad'); }
+          } else if (action === 'edit') {
+            const b = providerBindings.find(x => x.id === bid);
+            const model = prompt('Модель для этого провайдера:', b ? b.model : '');
+            if (model === null) return;
+            const priorityRaw = prompt('Приоритет (больше = выше):', String(b ? b.priority : 0));
+            if (priorityRaw === null) return;
+            const newKey = prompt('Новый API Key (пусто — не менять):', '');
+            if (newKey === null) return;
+            try {
+              const patch = { model: model.trim(), priority: Number(priorityRaw) || 0 };
+              if (newKey.trim()) patch.key = newKey.trim();
+              await api('/api/agents/' + encodeURIComponent(agentId) + '/providers/' + bid, { method: 'PATCH', body: patch });
+              toast('Провайдер обновлён', 'ok');
+              await openAgentModal(agentId);
+            } catch (err) { toast(err.message, 'bad'); }
+          } else if (action === 'delete') {
+            if (!confirm('Удалить этот провайдер?')) return;
+            try {
+              await api('/api/agents/' + encodeURIComponent(agentId) + '/providers/' + bid, { method: 'DELETE' });
+              toast('Провайдер удалён', 'warn');
+              await openAgentModal(agentId);
+            } catch (e) { toast(e.message, 'bad'); }
+          }
+        });
+        }
+      }
+    });
+  }
+
+  function openHelpModal() {
+    openModal({
+      kind: 'help', title: 'Горячие клавиши', size: 'narrow',
+      body: `<dl class="kv">
+        <dt>n</dt><dd>фокус на поле задачи</dd>
+        <dt>Ctrl+Enter</dt><dd>запустить задачу</dd>
+        <dt>1 … 5</dt><dd>включить/выключить аккаунт</dd>
+        <dt>r</dt><dd>обновить состояние</dd>
+        <dt>t</dt><dd>переключить тему</dd>
+        <dt>?</dt><dd>эта справка</dd>
+        <dt>Esc</dt><dd>закрыть модалку / drawer</dd>
+        <dt>Enter на карточке</dt><dd>открыть настройки аккаунта</dd>
+      </dl>
+      <div class="section-label">Режимы</div>
+      <p class="hint" style="line-height:1.6">Обычный запуск создаёт по задаче на каждый выбранный аккаунт. «Через оркестратор» — один агент <code>orchestrator</code> получает задачу и делегирует подзадачи другим аккаунтам через MCP-инструменты <code>hub_*</code>. Параллельные задачи в одном репозитории работают в отдельных worktree с ветками <code>agent/&lt;account&gt;/&lt;task&gt;</code>.</p>`
+    });
+  }
+
+  /* ---------- bind ---------- */
+  function bind() {
+    document.addEventListener('click', async (e) => {
+      const modalClose = e.target.closest('[data-modal-close]');
+      if (modalClose) return closeModal();
+      const modalBtn = e.target.closest('[data-modal]');
+      if (modalBtn) {
+        const kind = modalBtn.dataset.modal;
+        if (kind === 'models') return openModelsModal();
+        if (kind === 'mcp') return openMcpModal();
+        if (kind === 'settings') return openSettingsModal();
+        if (kind === 'help') return openHelpModal();
+      }
+      if (e.target.id === 'modalRoot') return closeModal();
+      if (e.target.id === 'drawerBackdrop') return closeDrawer();
+      if (e.target.closest('#drawerClose')) return closeDrawer();
+
+      const target = e.target.closest('[data-target]');
+      if (target) {
+        const a = target.dataset.target;
+        if (state.selected.has(a)) state.selected.delete(a); else state.selected.add(a);
+        renderTargets();
+        return;
+      }
+      const tAll = e.target.closest('[data-targets]');
+      if (tAll) {
+        if (tAll.dataset.targets === 'all') state.selected = new Set(ACCOUNTS);
+        else state.selected.clear();
+        renderTargets();
+        return;
+      }
+      const tui = e.target.closest('[data-tui]');
+      if (tui) {
+        e.stopPropagation();
+        try { const r = await api('/api/agents/' + encodeURIComponent(tui.dataset.tui) + '/tui', { method: 'POST', body: {} }); toast('TUI открыт: ' + tui.dataset.tui + ' (' + r.method + ')', 'ok'); }
+        catch (err) { toast(err.message, 'bad'); }
+        return;
+      }
+      const taskAgent = e.target.closest('[data-task-agent]');
+      if (taskAgent) {
+        e.stopPropagation();
+        state.selected = new Set([taskAgent.dataset.taskAgent]);
+        renderTargets();
+        $('#prompt').focus();
+        return;
+      }
+      const loginBtn = e.target.closest('[data-login]');
+      if (loginBtn) { e.stopPropagation(); return doLogin(loginBtn.dataset.login); }
+      const authCheckBtn = e.target.closest('[data-auth-check]');
+      if (authCheckBtn) { e.stopPropagation(); return doAuthCheck(authCheckBtn.dataset.authCheck); }
+      const menu = e.target.closest('[data-agent-menu]');
+      if (menu) { e.stopPropagation(); return openAgentModal(menu.dataset.agentMenu); }
+      const card = e.target.closest('[data-agent]');
+      if (card) return openAgentModal(card.dataset.agent);
+
+      const cancel = e.target.closest('[data-cancel]');
+      if (cancel) {
+        e.stopPropagation();
+        try { await api('/api/tasks/' + encodeURIComponent(cancel.dataset.cancel) + '/cancel', { method: 'POST' }); toast('Отмена отправлена', 'warn'); await refresh(); }
+        catch (err) { toast(err.message, 'bad'); }
+        return;
+      }
+      const taskAction = e.target.closest('[data-task-action]');
+      if (taskAction) {
+        e.stopPropagation();
+        const id = taskAction.dataset.taskId;
+        const act = taskAction.dataset.taskAction;
+        try {
+          let r;
+          if (act === 'retry-step') r = await api('/api/tasks/' + encodeURIComponent(id) + '/retry-step', { method: 'POST' });
+          else if (act === 'continue-from') r = await api('/api/tasks/' + encodeURIComponent(id) + '/continue-from', { method: 'POST', body: {} });
+          else if (act === 'stop') r = await api('/api/tasks/' + encodeURIComponent(id) + '/stop', { method: 'POST' });
+          toast(r.ok ? 'Готово: ' + r.task.id : 'Ошибка', r.ok ? 'ok' : 'bad');
+          await refresh();
+        } catch (err) { toast(err.message, 'bad'); }
+        return;
+      }
+      const open = e.target.closest('[data-open]');
+      if (open) return openDrawer(open.dataset.open);
+
+      const tab = e.target.closest('.tab');
+      if (tab && state.drawer) {
+        state.drawer.tab = tab.dataset.tab;
+        renderDrawer();
+        if (tab.dataset.tab === 'log' && !state.drawer.log) loadDrawer(state.drawer.id).catch(() => {});
+        return;
+      }
+      const dact = e.target.closest('[data-daction]');
+      if (dact) return drawerAction(dact.dataset.daction);
+
+        const seg = e.target.closest('#taskFilter .seg');
+      if (seg) {
+        state.filter = seg.dataset.filter;
+        $$('#taskFilter .seg').forEach(x => x.classList.toggle('active', x === seg));
+        renderTasks();
+        return;
+      }
+      const action = e.target.closest('[data-action]');
+      if (action) {
+        if (action.dataset.action === 'refresh') return refresh().then(() => toast('Обновлено', 'ok')).catch(err => toast(err.message, 'bad'));
+        if (action.dataset.action === 'sync') {
+          action.disabled = true; action.textContent = 'Синхр…';
+          try { const r = await api('/api/sync', { method: 'POST', timeout: 180000 }); toast('Синхронизировано: ' + r.configs.map(c => c.agent).join(', '), 'ok'); await refresh(); }
+          catch (err) { toast(err.message, 'bad'); }
+          action.disabled = false; action.textContent = 'Синхр.';
+          return;
+        }
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if (e.key === 'Escape') {
+        if (!$('#modalRoot').hidden) return closeModal();
+        if (state.drawer) return closeDrawer();
+        return;
+      }
+      if (e.key === 'Enter' && !typing) {
+        const openEl = document.activeElement && document.activeElement.dataset ? document.activeElement : null;
+        if (openEl && openEl.dataset.open) { e.preventDefault(); return openDrawer(openEl.dataset.open); }
+        if (openEl && openEl.dataset.agent) { e.preventDefault(); return openAgentModal(openEl.dataset.agent); }
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); return submitTask(); }
+      if (typing) return;
+      if (e.key === 'n') { e.preventDefault(); $('#prompt').focus(); return; }
+      if (e.key === 'r') { e.preventDefault(); refresh().catch(() => {}); return; }
+      if (e.key === 't') { e.preventDefault(); themeApply(state.theme === 'dark' ? 'light' : 'dark'); return; }
+      if (e.key === '?') { e.preventDefault(); return openHelpModal(); }
+      if (/^[1-9]$/.test(e.key)) {
+        const a = 'account' + e.key;
+        if (!ACCOUNTS.includes(a)) return;
+        if (state.selected.has(a)) state.selected.delete(a); else state.selected.add(a);
+        renderTargets();
+      }
+    });
+
+    $('#submit').addEventListener('click', submitTask);
+    $('#prompt').addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submitTask(); } });
+    $('#themeBtn').addEventListener('click', () => themeApply(state.theme === 'dark' ? 'light' : 'dark'));
+    $('#orchestrate').addEventListener('change', () => {
+    $('#orchestrate').setAttribute('aria-checked', $('#orchestrate').checked ? 'true' : 'false');
+    renderComposerMeta();
+  });
+  $('#worktree').addEventListener('change', () => {
+    $('#worktree').setAttribute('aria-checked', $('#worktree').checked ? 'true' : 'false');
+  });
+    $('#clearEvents').addEventListener('click', () => { state.events = []; renderEvents(); });
+    const stopAllEl = document.getElementById('stopAll');
+    if (stopAllEl) {
+      stopAllEl.addEventListener('click', async () => {
+        const b = $('#stopAll');
+        if (b) b.disabled = true;
+        try {
+          const r = await api('/api/tasks/stop-all', { method: 'POST' });
+          toast('Остановлено задач: ' + (r.stopped || 0), 'warn');
+          await refresh();
+        } catch (e) { toast(e.message, 'bad'); }
+        finally { if (b) b.disabled = false; }
+      });
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh().catch(() => {}); });
+  }
+
+  /* ---------- boot ---------- */
+  async function loadCatalog() {
+    try {
+      state.catalog = await api('/api/models');
+      fillModelSelect();
+    } catch { /* offline */ }
+  }
+
+  async function boot() {
+    themeApply(state.theme);
+    bind();
+    asciiInit();
+    try {
+      await refresh();
+    } catch (e) {
+      setBanner('Не удалось получить состояние пульта: ' + e.message, 'warn');
+      toast(e.message, 'bad');
+    }
+    connectSSE();
+    loadCatalog().catch(() => {});
+    setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 15000);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

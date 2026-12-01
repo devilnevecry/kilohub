@@ -1,0 +1,19 @@
+﻿# Line endings
+* text=auto eol=lf
+
+# Binary files
+*.png binary
+*.ico binary
+*.svg text
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.vbs text eol=crlf
+# Platform launchers are kept in the platform/ folder (windows/, macos/, linux/); root files are thin forwarders.
+# Windows scripts use CRLF; POSIX scripts and .command use LF and executable bit.
+*.sh text eol=lf
+*.command text eol=lf
+
+# Draft license is not part of release archives; LICENSE is used instead.
+LICENSE.draft export-ignore
+
