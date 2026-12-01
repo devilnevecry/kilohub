@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0..\..\app"
-title Orrery - launch
+title Kilohub - launch
 where node >nul 2>nul
 if errorlevel 1 (
   echo.
@@ -14,7 +14,7 @@ if not exist "data" mkdir "data"
 node "bin\launch.js" %*
 if errorlevel 1 (
   echo.
-  echo   Failed to start Orrery. See data\logs\ for details.
+  echo   Failed to start Kilohub. See data\logs\ for details.
   echo.
   pause
 )

@@ -1,4 +1,4 @@
-# Orrery — прогресс
+# Kilohub — прогресс
 
 Рабочий журнал по блокам ведётся в [docs/PROGRESS.md](docs/PROGRESS.md).
 Ниже — краткая сводка состояния на 2026-12-01.
@@ -9,7 +9,7 @@
 - Playwright: все spec-каталоги (`block1`, `block2`, `block3`, `block4`, `block7`, `providers-off`, `ui-checks`) — 31 тест.
 - `npm run lint`: 0 ошибок. `node --check`: все JS-файлы.
 - Запуск одним кликом: `platform/windows/launch.vbs` (Windows), `platform/macos/launch.command` (macOS), `platform/linux/launch.sh` (Linux), `npm run launch`.
-- Реструктуризация: репо собрано в `Orrery/` (`app/`, `platform/`, `docs/`), три установщика в корне `Orrery/`.
+- Реструктуризация: репо собрано в `Kilohub/` (`app/`, `platform/`, `docs/`), три установщика в корне `Kilohub/`.
 
 ## Блоки
 

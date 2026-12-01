@@ -1,12 +1,12 @@
-# Orrery — решения
+# Kilohub — решения
 
 ## 1. Платформа и запуск Kilo
-- Kilo CLI 7.8.32 — форк OpenCode. Запускаем **напрямую** `node <npm-global>/node_modules/@kilocode/cli/bin/kilo`, а не через `kilo.cmd`: установленный шим переопределяет `XDG_DATA_HOME/STATE_HOME` по `KILO_PROFILE` на `~/.kilo-profiles`, что сломало бы изоляцию Orrery.
+- Kilo CLI 7.8.32 — форк OpenCode. Запускаем **напрямую** `node <npm-global>/node_modules/@kilocode/cli/bin/kilo`, а не через `kilo.cmd`: установленный шим переопределяет `XDG_DATA_HOME/STATE_HOME` по `KILO_PROFILE` на `~/.kilo-profiles`, что сломало бы изоляцию Kilohub.
 - Путь к bin/kilo ищется динамически: `KILO_CLI_BIN` → `%APPDATA%\npm\node_modules\@kilocode\cli\bin\kilo` → `npm root -g` → `where kilo`. Если не найден — понятная ошибка в панели и логе.
-- Каждый профиль получает собственные `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` внутри `Orrery/profiles/<account>` и `KILO_PROFILE=<account>`. Глобальный `~/.config/kilo`, `~/.local/share/kilo`, `~/.kilo` не читаются и не изменяются.
+- Каждый профиль получает собственные `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` внутри `Kilohub/profiles/<account>` и `KILO_PROFILE=<account>`. Глобальный `~/.config/kilo`, `~/.local/share/kilo`, `~/.kilo` не читаются и не изменяются.
 
 ## 2. Авторизация
-- Из kilo-hub перенесён **только** `accounts/<n>/data/kilo/auth.json` в `Orrery/profiles/<n>/data/kilo/auth.json`. Конфиги, MCP, сессии и БД kilo-hub не копируются.
+- Из kilo-hub перенесён **только** `accounts/<n>/data/kilo/auth.json` в `Kilohub/profiles/<n>/data/kilo/auth.json`. Конфиги, MCP, сессии и БД kilo-hub не копируются.
 - **Проверка входа — только реальным запросом инференса.** `GET /api/v1/models` отвечает 200 даже с мёртвым токеном, поэтому статус по нему ложный. Используется `POST https://ai-gateway.kilo.ai/api/v1/chat/completions` с `max_tokens=1`, `stream=false`; модель — первая free из `data/models.json` (fallback: particle-1:free → kilo-auto/free → beam-free).
 - Интерпретация: 200 → «вход ok»; 401/403 или `INVALID_TOKEN`/`authentication_required` → «нужен вход»; 429 → токен валиден, но сейчас лимит; 400/404/422 → пробуем следующую free-модель, иначе «не удалось проверить» (не путать с «нужен вход»); сеть → «не удалось проверить».
 - Кэш: ok — 30 мин, «нужен вход» — 15 мин, неизвестно — 1 мин. Результат пишется в `data/auth-status.json` и переживает перезапуск, поэтому рестарты не сжигают лимит. Каждый HTTP-probe учитывается в `data/auth-probes.json` (виден в настройках панели).
@@ -31,7 +31,7 @@
 - TUI: новый таб Windows Terminal (fallback PowerShell) со скриптом, который выставляет env профиля и запускает bin/kilo с `--model/--agent` в нужной папке. Это обычный Kilo, поэтому Git/MCP работают из конфига профиля.
 
 ## 6. Git
-- Свои worktree: ветка `agent/<account>/<taskId>`, дерево `Orrery/worktrees/<repo>/<taskId>`, база — текущий HEAD проекта.
+- Свои worktree: ветка `agent/<account>/<taskId>`, дерево `Kilohub/worktrees/<repo>/<taskId>`, база — текущий HEAD проекта.
 - Идентичность профиля: `GIT_CONFIG_GLOBAL=profiles/<n>/gitconfig` + `GIT_AUTHOR_*`/`GIT_COMMITTER_*`; `credential.helper=manager`, `safe.directory=*`. Системный gitconfig не трогаем, `~/.gitconfig` не читается.
 - Merge/rebase/discard выполняет пульт; при конфликте операция откатывается и возвращается ошибка. Пересечение файлов считается по diff каждого активного worktree.
 
@@ -59,7 +59,7 @@
 
 ## 11. Безопасность
 - API слушает только 127.0.0.1, требует `X-NK-Token` и проверяет Origin/Host. Токен API — случайные 32 байта в `data/hub.token`, в UI внедряется в HTML, в логи не пишется.
-- Профильные конфиги запрещают агентам читать `Orrery/profiles`, `Orrery/data`, `kilo-hub/accounts`, `.ssh`, `.env`.
+- Профильные конфиги запрещают агентам читать `Kilohub/profiles`, `Kilohub/data`, `kilo-hub/accounts`, `.ssh`, `.env`.
 - Логи редактируются: `sk-*`, `github_pat_*`, `ghp_*`, `Bearer *`, `"access"/"refresh"`, `token=`.
 
 ## 12. Перезапуск и целостность
@@ -86,4 +86,4 @@
 ## 15. Исправления UI багов
 - Баннер: по умолчанию `hidden`, рендерится только при наличии текста. Класс `.banner` без текста не имеет красного фона. Есть иконка, текст, кнопка «Повторить» для ошибок.
 - PowerShell скрипты входа: UTF-8 с BOM (`\uFEFF`) для корректного отображения кириллицы в PS 5.1.
-- Проект переименован из NEWkilo в **Orrery** (оррерия — механическая модель Солнечной системы, метафора оркестрации множества независимых тел).
+- Проект переименован из NEWkilo в **Kilohub** (оррерия — механическая модель Солнечной системы, метафора оркестрации множества независимых тел).
