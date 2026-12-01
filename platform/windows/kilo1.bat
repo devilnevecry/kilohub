@@ -1,3 +1,3 @@
 @echo off
-node "%~dp0..\..\app\bin\kilo.js" 1 %*
+node "%~dp0..\bin\kilo.js" 1 %*
 

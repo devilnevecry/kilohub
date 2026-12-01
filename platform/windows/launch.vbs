@@ -6,5 +6,5 @@ Dim scriptDir
 scriptDir = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
 
 Dim cmd
-cmd = "cmd /c cd /d """ & scriptDir & "\app" & """ && node bin\launch.js"
+cmd = "cmd /c cd /d """ & scriptDir & """ && node bin\launch.js"
 WshShell.Run cmd, 0, False

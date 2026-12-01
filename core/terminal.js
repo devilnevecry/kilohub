@@ -54,11 +54,11 @@ function buildScript(agent, opts) {
   const role = (opts && opts.role) || a.role || 'code';
   const model = (opts && opts.model) || a.model || null;
   const lines = [
-    '# NEWkilo — профиль ' + agent + ' (сгенерировано автоматически)',
+    '# Kilohub — профиль ' + agent + ' (сгенерировано автоматически)',
     '$Host.UI.RawUI.WindowTitle = ' + psq('Kilo · ' + agent + ' · ' + path.basename(project)),
     ...profileEnvLines(agent),
     'Set-Location -LiteralPath ' + psq(project),
-    'Write-Host ' + psq('NEWkilo · ' + agent + ' · ' + path.basename(project)) + ' -ForegroundColor Cyan',
+    'Write-Host ' + psq('Kilohub · ' + agent + ' · ' + path.basename(project)) + ' -ForegroundColor Cyan',
     'Write-Host ' + psq('Профиль изолирован. Выход — /exit или Ctrl+C.') + ' -ForegroundColor DarkGray',
     ''
   ];
@@ -68,10 +68,10 @@ function buildScript(agent, opts) {
   if (!IS_WIN) {
     const sh = [
       '#!/bin/sh',
-      '# NEWkilo — профиль ' + agent + ' (сгенерировано автоматически)',
+      '# Kilohub — профиль ' + agent + ' (сгенерировано автоматически)',
       ...shEnvLines(agent),
       'cd -- ' + shq(project),
-      'echo "NEWkilo · ' + agent + ' · ' + path.basename(project) + '"'
+      'echo "Kilohub · ' + agent + ' · ' + path.basename(project) + '"'
     ];
     const shArgs = [shq(process.execPath), shq(bin.script)];
     if (model) shArgs.push(shq('--model'), shq(model));
@@ -89,11 +89,11 @@ function buildLoginScript(agent) {
   const p = profilePaths(agent);
   const bin = findKiloBin();
   const lines = [
-    '# NEWkilo — вход в Kilo для профиля ' + agent,
+    '# Kilohub — вход в Kilo для профиля ' + agent,
     '$Host.UI.RawUI.WindowTitle = ' + psq('Вход · Kilo · ' + agent),
     ...profileEnvLines(agent),
     'Set-Location -LiteralPath ' + psq(p.base),
-    'Write-Host ' + psq('NEWkilo · вход в Kilo Gateway · ' + agent) + ' -ForegroundColor Cyan',
+    'Write-Host ' + psq('Kilohub · вход в Kilo Gateway · ' + agent) + ' -ForegroundColor Cyan',
     'Write-Host ' + psq('1) Выбери провайдера Kilo Gateway.') + ' -ForegroundColor DarkGray',
     'Write-Host ' + psq('2) Заверши вход в браузере и вернись в это окно.') + ' -ForegroundColor DarkGray',
     'Write-Host ' + psq('3) В пульте нажми «Проверить вход» — он подхватит новый токен автоматически.') + ' -ForegroundColor DarkGray',
@@ -106,10 +106,10 @@ function buildLoginScript(agent) {
   if (!IS_WIN) {
     const sh = [
       '#!/bin/sh',
-      '# NEWkilo — вход в Kilo для профиля ' + agent,
+      '# Kilohub — вход в Kilo для профиля ' + agent,
       ...shEnvLines(agent),
       'cd -- ' + shq(p.base),
-      'echo "NEWkilo · вход в Kilo Gateway · ' + agent + '"',
+      'echo "Kilohub · вход в Kilo Gateway · ' + agent + '"',
       shq(process.execPath) + ' ' + shq(bin.script) + ' ' + shq('auth') + ' ' + shq('login')
     ];
     return { script: sh.join('\n'), authFile: p.auth, project: p.base, ext: '.sh' };

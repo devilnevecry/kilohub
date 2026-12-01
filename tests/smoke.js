@@ -98,7 +98,7 @@ async function run() {
       if (ok) { base = 'http://127.0.0.1:' + PORT; break; }
     } catch { /* retry */ }
   }
-  record('orrery_started', !!base, base || 'timeout');
+  record('kilohub_started', !!base, base || 'timeout');
   if (base) {
     token = fs.readFileSync(path.join(HOME_DIR, 'data', 'hub.token'), 'utf8').trim();
     const api = async (method, pathname, body, extraHeaders) => {
