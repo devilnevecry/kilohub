@@ -1,0 +1,47 @@
+﻿# secrets and runtime state
+profiles/
+data/
+data */
+worktrees/
+projects/
+*.token
+*.key
+*.pem
+id_rsa
+*.log
+logs/
+auth.json
+
+# smoke canary files (profiles/ and data/ are ignored wholesale, this is explicit)
+_smoke-canary*
+_smoke-*
+
+# environment (keep the example tracked)
+.env
+.env.*
+!.env.example
+
+# local overrides
+Orrery/app/config/local.json
+
+# build and test artifacts
+node_modules/
+dist/
+build/
+coverage/
+test-results/
+.playwright-mcp/
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# screenshots: keep only 2-3 selected files, ignore the rest of docs/qa
+Orrery/docs/qa/*
+!Orrery/docs/qa/after/
+Orrery/docs/qa/after/*
+!Orrery/docs/qa/after/after-dark-1440.png
+!Orrery/docs/qa/after/after-light-1440.png
+!Orrery/docs/qa/after4/
+Orrery/docs/qa/after4/*
+!Orrery/docs/qa/after4/after4-dark-1440.png

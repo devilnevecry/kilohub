@@ -1,0 +1,33 @@
+{
+  "name": "orrery",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Orrery — локальный пульт управления несколькими аккаунтами Kilo CLI",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/devilnevecry/orrery"
+  },
+  "main": "core/server.js",
+  "scripts": {
+    "start": "node core/server.js",
+    "launch": "node bin/launch.js",
+    "setup": "node bin/install.js",
+    "stop": "node bin/nk.js stop",
+    "install:cli": "node bin/install-cli.js",
+    "check:release": "node scripts/check-release.js",
+    "smoke": "node tests/smoke.js",
+    "test": "node tests/run-tests.js",
+    "test:ui": "playwright test",
+    "lint": "eslint core bin mcp tests web eslint.config.js --max-warnings 100"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.1",
+    "axe-core": "^4.14.1",
+    "eslint": "^9.39.5"
+  }
+}
