@@ -1,7 +1,6 @@
 'use strict';
-const fs = require('fs');
 const path = require('path');
-const { DIRS, AGENT_IDS, profilePaths } = require('./paths');
+const { DIRS, AGENT_IDS } = require('./paths');
 const { readJson, writeJson, ensureDir } = require('./util');
 const mcp = require('./mcp');
 const log = require('./log');

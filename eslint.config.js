@@ -14,7 +14,7 @@ module.exports = [
         __dirname: 'readonly', require: 'readonly', module: 'writable',
         setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly',
         clearInterval: 'readonly', fetch: 'readonly', AbortSignal: 'readonly',
-        AbortController: 'readonly', URL: 'readonly', TextEncoder: 'readonly', TextDecoder: 'readonly'
+        AbortController: 'readonly', URL: 'readonly', URLSearchParams: 'readonly', TextEncoder: 'readonly', TextDecoder: 'readonly'
       }
     },
     rules: {
@@ -42,7 +42,7 @@ module.exports = [
         requestAnimationFrame: 'readonly', cancelAnimationFrame: 'readonly',
         ResizeObserver: 'readonly', EventSource: 'readonly', navigator: 'readonly',
         CSS: 'readonly', CustomEvent: 'readonly', performance: 'readonly',
-        URL: 'readonly', Blob: 'readonly', getComputedStyle: 'readonly',
+        URL: 'readonly', URLSearchParams: 'readonly', Blob: 'readonly', getComputedStyle: 'readonly',
         alert: 'readonly', confirm: 'readonly', prompt: 'readonly',
         module: 'writable', require: 'readonly', process: 'readonly',
         __dirname: 'readonly', Buffer: 'readonly'
