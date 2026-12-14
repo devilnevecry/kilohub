@@ -141,7 +141,6 @@ Kilohub/            корень проекта (это репозиторий)
 ├── web/            панель (HTML/CSS/JS) + дизайн-токены, ASCII canvas
 ├── tests/          интеграционные тесты на fake-kilo
 ├── scripts/        check-release.js
-├── presets/        роли/пресеты моделей
 ├── package.json    npm-скрипты (start, launch, setup, stop, install:cli, check:release, test, lint)
 └── data/, profiles/, projects/, worktrees/   runtime-данные (в .gitignore)
 ```
