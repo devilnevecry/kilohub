@@ -106,3 +106,7 @@
 - 2026-12-01 (done): `Kilohub/README.md` переписан под новую структуру (Kilohub/, app/, platform/, docs/).
 - 2026-12-01 (verify): `node --check` 31/31, `npm run lint` 0 ошибок, `npm run check:release` OK, `npm test` 311/311, чистый git clone → `install.sh`/`install.bat`/`install.command` → 2 аккаунта → всё создаётся.
 
+## Correction (2026-12-13)
+- Block 11 выше описывал структуру `Kilohub/app/…` (включая `presets/`); фактическая структура репозитория после коммита `57ca52a` («flat layout») — плоская в корне: `bin/`, `core/`, `mcp/`, `web/`, `tests/`, `scripts/`, `platform/<os>/`, `docs/`. Подкаталогов `app/` и `presets/` нет. Записи выше сохранены как исторический лог; актуальная структура — в README, актуальное состояние Unreleased — в CHANGELOG.
+- `docs/LICENSE.draft` удалён: действующий `LICENSE` (Copyright (c) 2026 Kilohub contributors) уже в репозитории, драфт с плейсхолдером больше не нужен.
+
