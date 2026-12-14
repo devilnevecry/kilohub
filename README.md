@@ -20,31 +20,13 @@ Kilohub подключается к уже установленному **Kilo C
 
 ## Схема работы
 
-```
-Browser (http://127.0.0.1:<port>)
-                                   │
-                                   ▼
-┌────────────────────────────────────────────────────────────────────┐
-│ Kilohub server — core/server.js                                    │
-│ REST + SSE API · X-NK-Token · Host/Origin · /api/health            │
-└────────────────────────────────────────────────────────────────────┘
-                                   │
-                                   ▼
-┌────────────────────────────────────────────────────────────────────┐
-│ Kilohub runner — core/runner.js                                    │
-│ spawn per-account Kilo CLI · retries · checkpoints                 │
-└────────────────────────────────────────────────────────────────────┘
-                                   │
-                                   ▼
-┌────────────────────────────────────────────────────────────────────┐
-│ Kilo CLI аккаунт <N> — kilo / kilo<N>                              │
-│ изолированный профиль: kilo.db · kilo.json · auth.json             │
-└────────────────────────────────────────────────────────────────────┘
-                                   │ task events → runner → server → browser
-                                   ▼
-┌────────────────────────────────────────────────────────────────────┐
-│ profiles/<account>/                                                │
-└────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    UI["Браузер · http://127.0.0.1:&lt;port&gt;"] --> SRV["Kilohub server · core/server.js<br/>REST + SSE API · X-NK-Token · Host/Origin · /api/health"]
+    SRV --> RUN["Runner · core/runner.js<br/>spawn Kilo CLI по аккаунтам · retries · checkpoints"]
+    RUN --> CLI["Kilo CLI аккаунт N — kilo / kiloN<br/>изолированный профиль: kilo.db · kilo.json · auth.json"]
+    CLI -->|"task events"| SRV
+    CLI --> PROF["profiles/&lt;account&gt;/"]
 ```
 
 Поток: браузер → Kilohub server → per-account Kilo CLI (runner/TUI/MCP) → изолированные
@@ -100,6 +82,15 @@ Browser (http://127.0.0.1:<port>)
 - **Интерфейс.** Apple/Liquid Glass: тёмная/светлая тема, стеклянные панели, ASCII-фон,
   доступность, русский язык, SSE-обновления.
 
+## Интерфейс
+
+| Тёмная тема | Светлая тема |
+|---|---|
+| ![Панель Kilohub, тёмная тема](docs/qa/after/after-dark-1440.png) | ![Панель Kilohub, светлая тема](docs/qa/after/after-light-1440.png) |
+
+Скриншоты из QA-прогона (`docs/qa/after/`); актуальный набор визуальных
+проверок — Playwright-сьюты `tests/block*.spec.js` и `ui-checks.spec.js`.
+
 ## Запуск аккаунтов (режим CLI, без хаба)
 
 `nk run --accounts <all|N|1,2,3|account2,account4>` — прямой запуск Kilo CLI по выбранным
@@ -116,6 +107,19 @@ Browser (http://127.0.0.1:<port>)
   процесс агента на уровне ОС. Bash с `workdir` внутри проекта может обойти path-правила.
 - Токены аккаунтов хранятся в `profiles/<n>/data/kilo/auth.json`; задачи с `cwd` внутри
   `profiles/` или `data/` отклоняются.
+
+## Известные ограничения и статус проверки
+
+- **Изоляция best-effort:** Kilohub задаёт правила `permission` Kilo CLI, но не
+  изолирует процесс агента на уровне ОС; токены аккаунтов доступны процессу
+  агента. Для недоверенных задач нужны отдельный пользователь ОС, контейнер или VM.
+- **Telegram-уведомления экспериментальны:** проверены на тестовом стенде
+  (`core/telegram.js`, моки Bot API в тестах), на реальном боте не верифицированы.
+- **Платформы:** основная ручная проверка — Windows; macOS/Linux покрыты
+  CI-матрицей (`.github/workflows/ci.yml`) и код-ревью, ручной проход на macOS
+  в релизе 1.1.0 не выполнялся.
+- Провайдеры аккаунтов выключены по умолчанию (`NK_ENABLE_PROVIDERS=1` для dev);
+  поиск `grep`/`glob`/`list` включается только через `NK_ALLOW_SEARCH_TOOLS=1`.
 
 ## Тесты
 

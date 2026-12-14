@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/* Kilohub 1.0.0 smoke: real-Kilo scenario.
+/* Kilohub smoke: real-Kilo scenario.
  * - checks Kilo CLI availability
  * - starts Kilohub
  * - runs the `conductor` (orchestrator) with a short task
@@ -209,7 +209,7 @@ async function run() {
 
   // 7. Report
   const lines = [
-    '# Kilohub smoke — 1.0.0',
+    '# Kilohub smoke',
     '',
     '| # | Check | Result | Detail |',
     '|---|---|---|---|',
