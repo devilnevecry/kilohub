@@ -10,10 +10,15 @@ function readJson(file, fallback) {
   catch { return fallback; }
 }
 
-function writeJson(file, value) {
+function writeJson(file, value, opts) {
   ensureDir(path.dirname(file));
+  const mode = opts && opts.mode !== undefined ? opts.mode : 0o600;
   const tmp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600, encoding: 'utf8' });
+  const data = opts && opts.raw !== undefined ? opts.raw : JSON.stringify(value, null, 2);
+  fs.writeFileSync(tmp, data, { mode, encoding: 'utf8' });
+  // Mode must be exact on the tmp file before rename (umask can narrow it),
+  // so the final path never appears with wider permissions.
+  try { fs.chmodSync(tmp, mode); } catch {}
   fs.renameSync(tmp, file);
 }
 

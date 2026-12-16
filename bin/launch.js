@@ -56,12 +56,17 @@ async function healthy(url) {
   } catch { return false; }
 }
 
+function wantOpenBrowser() {
+  // Tests and automation set NK_OPEN=0 (or pass --no-open): never pop a tab.
+  return !process.argv.includes('--no-open') && process.env.NK_OPEN !== '0';
+}
+
 async function main() {
   const existing = readJson(SERVER_FILE);
   if (existing && existing.port && existing.url) {
     if (await healthy(existing.url)) {
       console.log('Kilohub уже запущен: ' + existing.url);
-      openBrowser(existing.url);
+      if (wantOpenBrowser()) openBrowser(existing.url);
       return;
     }
     log('Устаревший server.json — запускаю новый процесс');
@@ -94,6 +99,7 @@ async function main() {
     return;
   }
   console.log('Kilohub готов: ' + url);
+  if (!wantOpenBrowser()) { console.log('Браузер не открыт (NK_OPEN=0): ' + url); return; }
   if (!openBrowser(url)) console.log('Открой вручную: ' + url);
 }
 
