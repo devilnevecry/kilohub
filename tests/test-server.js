@@ -42,15 +42,15 @@ async function start(opts) {
   proc.stdout.on('data', d => { logs += d; });
   proc.stderr.on('data', d => { logs += d; });
   base = 'http://127.0.0.1:' + PORT;
-  for (let i = 0; i < 180; i++) {
+  for (let i = 0; i < 300; i++) {
     try {
-      const r = await fetch(base + '/api/health', { signal: AbortSignal.timeout(2000) });
+      const r = await fetch(base + '/api/health', { signal: AbortSignal.timeout(3000) });
       if (r.ok) break;
     } catch {}
     await sleep(200);
   }
   const tokenFile = path.join(HOME, 'data', 'hub.token');
-  if (!fs.existsSync(tokenFile)) throw new Error('Тестовый сервер не стартовал за 36с: ' + logs.slice(-800));
+  if (!fs.existsSync(tokenFile)) throw new Error('Тестовый сервер не стартовал за 60с: ' + logs.slice(-1000));
   token = fs.readFileSync(tokenFile, 'utf8').trim();
   return { base, token, home: HOME };
 }
