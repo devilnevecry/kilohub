@@ -4,7 +4,7 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { DIRS, HOME_DIR, AGENT_IDS, findKiloBin, profilePaths, ensureDirs, ensureProfile } = require('./paths');
+const { DIRS, HOME_DIR, AGENT_IDS, accountNumber, findKiloBin, profilePaths, ensureDirs, ensureProfile } = require('./paths');
 const { ensureDir, readJson, writeJson, truncate, sleep } = require('./util');
 const S = require('./state');
 const quota = require('./quota');
@@ -18,16 +18,27 @@ const scheduler = require('./scheduler');
 const config = require('./config');
 const kiloDb = require('./kilo-db');
 const providers = require('./providers');
+const profiles = require('./profiles');
+const doctor = require('./doctor');
 const telegram = require('./telegram');
 const log = require('./log');
 
 const VERSION = require('../package.json').version;
 const STARTED = Date.now();
 const TOKEN_FILE = path.join(DIRS.data, 'hub.token');
+const LOCK_FILE = path.join(DIRS.data, 'server.lock');
 const SERVER_FILE = path.join(DIRS.data, 'server.json');
+// Conservative CSP for the panel document. Verified against web/index.html
+// and web/app.js: no inline <script>/<style>, eval or javascript: URLs
+// (script-src 'self' is safe); style="..." attributes are used inline and
+// generated via innerHTML, hence style-src 'unsafe-inline'. app.css uses a
+// data:image/svg+xml background, hence img-src data:. EventSource/fetch are
+// same-origin, hence connect-src 'self'.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const STOP_FILE = path.join(DIRS.data, 'STOP');
 
 let token = '';
+let lockFd = null;
 let server = null;
 let shuttingDown = false;
 let actualPort = 0;
@@ -42,8 +53,66 @@ function ensureToken() {
     if (t && t.length >= 32) { token = t; return; }
   } catch {}
   token = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(TOKEN_FILE, token + '\n', 'utf8');
-  try { fs.chmodSync(TOKEN_FILE, 0o600); } catch {}
+  // Atomic tmp+rename with mode 0o600 on the tmp file (before rename):
+  // the token never exists at TOKEN_FILE with wider permissions.
+  writeJson(TOKEN_FILE, null, { mode: 0o600, raw: token + '\n' });
+}
+
+function readLockPid() {
+  try {
+    const j = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+    const p = Number(j && j.pid);
+    return Number.isInteger(p) && p > 0 ? p : 0;
+  } catch { return 0; }
+}
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return !!(e && e.code === 'EPERM'); }
+}
+
+// Single-instance lock, acquired atomically ('wx') BEFORE startBootstrap().
+// server.json/health remains as a second line in main(). A live foreign pid
+// aborts startup (NK_FORCE=1 steals the lock, mirroring the server.json
+// guard); a dead pid or corrupt file is reclaimed. The corrupt/empty case
+// may be a competitor that has just created the file but not written it yet,
+// so re-read briefly and only reclaim a stale-looking file.
+async function acquireInstanceLock() {
+  ensureDir(DIRS.data);
+  const force = process.env.NK_FORCE === '1';
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      lockFd = fs.openSync(LOCK_FILE, 'wx', 0o600);
+      fs.writeFileSync(lockFd, JSON.stringify({ pid: process.pid, startedAt: STARTED }) + '\n');
+      return;
+    } catch (e) {
+      if (!e || e.code !== 'EEXIST') throw e;
+    }
+    let pid = readLockPid();
+    if (!pid) {
+      await sleep(100);
+      pid = readLockPid();
+    }
+    if (pid && pid !== process.pid && pidAlive(pid) && !force) {
+      throw new Error(`Пульт уже запущен (pid ${pid}, файл ${LOCK_FILE}); второй экземпляр не стартует`);
+    }
+    if (!pid && !force) {
+      // Still unreadable: don't stomp a just-created lock. Reclaim only
+      // once the file stops looking brand-new (or after several retries).
+      let fresh = false;
+      try { fresh = Date.now() - fs.statSync(LOCK_FILE).mtimeMs < 1000; } catch {}
+      if (fresh && attempt < 5) continue;
+    }
+    try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}
+  }
+  throw new Error(`Не удалось захватить файл блокировки ${LOCK_FILE} (повторите запуск позже)`);
+}
+
+function releaseInstanceLock() {
+  try { if (lockFd !== null) { try { fs.closeSync(lockFd); } catch {} lockFd = null; } } catch {}
+  // Unlink only our own lock (a forced second instance may have stolen it).
+  try { if (readLockPid() === process.pid) fs.rmSync(LOCK_FILE, { force: true }); } catch {}
 }
 
 function safeEqual(a, b) {
@@ -208,7 +277,9 @@ function serveStatic(req, res, url) {
       .replace(/__NK_TOKEN__/g, token)
       .replace(/__NK_VERSION__/g, VERSION);
   }
-  res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  const headers = { 'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  if (name === 'index.html') headers['Content-Security-Policy'] = CSP;
+  res.writeHead(200, headers);
   res.end(body);
   return true;
 }
@@ -236,6 +307,7 @@ async function handleHub(req, res, url, body) {
   if (sub === 'delegate') {
     const prompt = String((body && body.prompt) || '').trim();
     if (!prompt) return fail(res, 400, 'Пустой prompt');
+    if (prompt.length > 20000) return fail(res, 400, 'Задача слишком длинная (макс. 20 000 символов)');
     // По умолчанию не раздаём задачи аккаунтам без валидного логина
     // (например, account5 в текущей конфигурации).
     const loginOk = (a) => !authState[a] || !(authState[a].needLogin || authState[a].ok === false);
@@ -369,6 +441,13 @@ async function handleApi(req, res, url, body) {
     const list = models.setModel(body.accounts || [], body.model, body.variant);
     for (const a of list) { try { config.syncAgent(a); } catch {} }
     return json(res, 200, { ok: true, accounts: list });
+  }
+  if (p === '/api/doctor' && method === 'GET') {
+    return json(res, 200, { ok: true, diagnose: doctor.diagnose() });
+  }
+  if (p === '/api/repair' && method === 'POST') {
+    const r = doctor.repair();
+    return json(res, 200, { ok: true, actions: r.actions, diagnose: r.diagnose });
   }
   if (p === '/api/sync' && method === 'POST') {
     const cat = await models.get(false);
@@ -544,6 +623,24 @@ async function handleApi(req, res, url, body) {
       all.tests[aid] = r; all.at = Date.now();
       writeJson(path.join(DIRS.data, 'git-tests.json'), all);
       return json(res, r.ok ? 200 : 500, r);
+    }
+    if (!action && method === 'DELETE') {
+      const num = accountNumber(aid);
+      const blocking = (S.get().tasks || []).filter(t =>
+        ['queued', 'running'].includes(t.status) && (accountNumber(t.account) || 0) >= num);
+      if (blocking.length) return fail(res, 409, 'Есть активные задачи на этом или старших аккаунтах. Отмени/останови их и попробуй снова.');
+      if (S.agent(aid) && S.agent(aid).status === 'working') return fail(res, 409, 'Аккаунт сейчас работает');
+      let r;
+      try { r = profiles.removeProfile(aid, { state: S.get() }); }
+      catch (e) { return fail(res, 400, e.message); }
+      for (const nid of r.shifted) { try { config.syncAgent(nid); } catch {} }
+      // Never rewrite the real user's PATH shims from the fake-kilo harness.
+      if (!(process.env.NK_FAKE_KILO === '1' && !process.env.NK_CLI_TARGET)) {
+        try { require('../bin/install-cli').installCli({ quiet: true, count: r.count }); } catch {}
+      }
+      S.saveNow();
+      sendEvent('agents', AGENT_IDS.map(a => S.agent(a) ? S.publicAgent(S.agent(a)) : null).filter(Boolean));
+      return json(res, 200, { ok: true, ...r });
     }
     if (method === 'POST' || method === 'PATCH') {
       const patch = {};
@@ -908,10 +1005,12 @@ async function shutdown(reason) {
   for (const res of sseClients) { try { res.end(); } catch {} }
   sseClients.clear();
   S.flush();
-  // 2) close runtime artefacts: pid file, token, stop flag and reset logs.
+  // 2) close runtime artefacts: pid file, token, stop flag and instance lock.
+  // Logs in data/logs/ are intentionally preserved across restarts.
   try { fs.rmSync(SERVER_FILE, { force: true }); } catch {}
   try { fs.rmSync(TOKEN_FILE, { force: true }); } catch {}
   try { fs.rmSync(STOP_FILE, { force: true }); } catch {}
+  releaseInstanceLock();
   if (server) {
     await new Promise((resolve) => {
       const hard = setTimeout(() => resolve('timeout'), 5000);
@@ -926,7 +1025,6 @@ async function shutdown(reason) {
       if (force.unref) force.unref();
     });
   }
-  try { ensureDir(path.join(DIRS.data, 'logs')); for (const f of fs.readdirSync(path.join(DIRS.data, 'logs'))) fs.rmSync(path.join(DIRS.data, 'logs', f), { force: true }); } catch {}
   // Graceful shutdown budget is 5s (the close promise resolves first on close,
   // otherwise the hard timer fires) — then the process exits.
   process.exit(0);
@@ -955,7 +1053,10 @@ function cleanupOrphans() {
 async function main() {
   const args = process.argv.slice(2);
   const wantOpen = args.includes('--open') || process.env.NK_OPEN === '1';
-  // Duplicate-instance guard first: never start schedulers or write state for a second process.
+  // Atomic single-instance lock FIRST: two simultaneous launches must not
+  // both pass the (non-atomic) server.json check below into startBootstrap().
+  await acquireInstanceLock();
+  // Duplicate-instance guard (second line): never start schedulers or write state for a second process.
   const existing = readJson(SERVER_FILE, null);
   if (existing && existing.port && existing.pid !== process.pid && process.env.NK_FORCE !== '1') {
     let alive = false;
@@ -1012,6 +1113,7 @@ function openBrowser(url) {
 }
 
 if (require.main === module) main().catch(e => {
+  releaseInstanceLock();
   console.error('Не удалось запустить Kilohub: ' + e.message);
   try { log.error('start: ' + (e.stack || e.message)); } catch {}
   process.exit(1);

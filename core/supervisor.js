@@ -35,15 +35,47 @@ function clearActive(agent, taskId) {
   } catch {}
 }
 
+// Real path of p with symlinks resolved. If p (or its tail) does not exist
+// yet, resolve the deepest existing ancestor and re-append the remainder, so
+// a symlinked ancestor is still honoured; fall back to plain resolve only
+// if no ancestor can be realpath'd at all.
+function realPathOrResolve(p) {
+  const abs = path.resolve(p);
+  let cur = abs;
+  const tail = [];
+  for (;;) {
+    try {
+      const real = fs.realpathSync(cur);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
 function assertSafeCwd(cwd) {
   const abs = path.resolve(cwd || '.');
+  const absReal = realPathOrResolve(abs);
   for (const root of [DIRS.profiles, DIRS.data]) {
     const r = path.resolve(root);
-    if (abs === r || abs.startsWith(r + path.sep)) {
+    const rReal = realPathOrResolve(r);
+    const inside = (p, rootPath) => p === rootPath || p.startsWith(rootPath + path.sep);
+    // Lexical check preserves the original behaviour/message; the realpath
+    // check additionally catches a symlink from an allowed project dir
+    // pointing into profiles/ or data/.
+    if (inside(abs, r) || inside(absReal, rReal)) {
       throw new Error('Рабочий каталог задачи не может находиться внутри ' + r + ': укажи каталог проекта пользователя вне profiles/ и data/');
     }
   }
 }
+
+// Cap for a single incomplete stdout line (no '\n' yet). A child spewing one
+// endless line must not grow this buffer without bound.
+const STDOUT_LINE_MAX = 1024 * 1024;
+const STDOUT_LINE_TAIL = 64 * 1024;
 
 function detectLimit(text) {
   const s = String(text || '');
@@ -327,12 +359,26 @@ function handleEvent(task, ev) {
 
 function start(task) {
   if (running.has(task.id)) return { ok: false, error: 'Задача уже выполняется' };
+  // Fresh status from state (the passed task may be a stale snapshot taken
+  // before awaits in scheduler.dispatch): never spawn a task that reached a
+  // terminal status — cancelled (incl. cancel during prepareWorktree/jitter),
+  // done or error. Preserve the existing terminal status untouched.
+  const cur = S.task(task.id) || task;
+  if (cur && ['done', 'error', 'cancelled'].includes(cur.status)) {
+    log.info(`Задача ${task.id}: запуск прерван, статус ${cur.status}`);
+    return {
+      ok: false,
+      cancelled: cur.status === 'cancelled',
+      terminal: true,
+      error: cur.status === 'cancelled' ? 'Отменено пользователем' : 'Задача уже завершена: ' + cur.status
+    };
+  }
   if (stopping) return { ok: false, error: 'Пульт останавливается' };
   if (stopRequested()) {
     S.updateTask(task.id, { status: 'cancelled', error: 'Остановлено по флагу STOP', endedAt: Date.now() });
     S.updateAgent(task.account, { status: 'idle', lastError: 'Остановлено по флагу STOP' }, true);
     log.info(`Задача ${task.id}: остановлена по флагу STOP`);
-    return { ok: false, error: 'Остановлено по флагу STOP' };
+    return { ok: false, cancelled: true, error: 'Остановлено по флагу STOP' };
   }
   const agent = task.account;
   ensureProfile(agent);
@@ -398,6 +444,7 @@ function start(task) {
   if (entry.timer.unref) entry.timer.unref();
 
   let buf = '';
+  let bufTruncated = false;
   let stderr = '';
   child.stdout.on('data', d => {
     buf += d.toString('utf8');
@@ -405,6 +452,7 @@ function start(task) {
     while ((idx = buf.indexOf('\n')) !== -1) {
       const line = buf.slice(0, idx).trim();
       buf = buf.slice(idx + 1);
+      bufTruncated = false;
       if (!line) continue;
       let ev = null;
       try { ev = JSON.parse(line); } catch { /* raw output */ }
@@ -416,6 +464,19 @@ function start(task) {
       }
       const cur = S.task(task.id);
       if (cur && cur.error && detectLimit(cur.error)) { /* already marked */ }
+    }
+    // Incomplete line (no '\n' yet) past the cap: keep only a bounded tail so
+    // memory cannot grow without limit, and say so once per overlong line —
+    // same best-effort raw/log path as unparseable JSON lines, never throw.
+    if (buf.length > STDOUT_LINE_MAX) {
+      if (!bufTruncated) {
+        const marker = '[stdout обрезан: строка без перевода строки превышает 1 МБ]';
+        appendOutput(task, marker + '\n');
+        emitOutput(task, 'raw', marker);
+        appendLog(task, 'raw', marker);
+        bufTruncated = true;
+      }
+      buf = buf.slice(-STDOUT_LINE_TAIL);
     }
   });
   child.stderr.on('data', d => {

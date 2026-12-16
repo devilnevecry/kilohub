@@ -206,7 +206,7 @@ function snapshot() {
   const s = get();
   return {
     settings: s.settings,
-    agents: AGENT_IDS.map(a => publicAgent(s.agents[a])),
+    agents: AGENT_IDS.map(a => s.agents[a] ? publicAgent(s.agents[a]) : null).filter(Boolean),
     tasks: tasks().slice(0, 120),
     queue: s.queue.slice(),
     serverTime: Date.now()

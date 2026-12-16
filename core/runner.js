@@ -12,6 +12,10 @@ const { redact } = require('./util');
 
 const MAX_RESTARTS = Math.max(0, Number(process.env.NK_RUN_MAX_RETRIES || 2));
 const BACKOFF_BASE_MS = Math.max(0, Number(process.env.NK_RUN_BACKOFF_MS || 2000));
+// Cap for a single incomplete line (no newline yet) per stream: an endless
+// line from the child must not grow the buffer without bound.
+const LINE_BUF_MAX = 1024 * 1024;
+const LINE_BUF_TAIL = 64 * 1024;
 
 function runDir(agent) { return path.join(DIRS.data, 'runs', agent); }
 function pidFile(agent) { return path.join(runDir(agent), 'kilo.pid'); }
@@ -61,18 +65,32 @@ function appendLogLine(agent, text) {
 }
 
 function attachLog(agent, child) {
-  let buf = '';
-  const onData = (d) => {
-    buf += d.toString();
+  // Separate line buffers per stream: a shared buffer interleaves partial
+  // stdout/stderr lines into each other mid-line.
+  const bufs = { stdout: '', stderr: '' };
+  const truncated = { stdout: false, stderr: false };
+  const onData = (stream) => (d) => {
+    let buf = bufs[stream] + d.toString();
     const lines = buf.split(/\r?\n/);
     buf = lines.pop() || '';
+    if (lines.length) truncated[stream] = false;
     for (const l of lines) appendLogLine(agent, l);
+    if (buf.length > LINE_BUF_MAX) {
+      if (!truncated[stream]) {
+        appendLogLine(agent, `${stream} обрезан: строка без перевода строки превышает 1 МБ`);
+        truncated[stream] = true;
+      }
+      buf = buf.slice(-LINE_BUF_TAIL);
+    }
+    bufs[stream] = buf;
   };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
+  child.stdout.on('data', onData('stdout'));
+  child.stderr.on('data', onData('stderr'));
   child.once('close', (code) => {
-    if (buf) appendLogLine(agent, buf);
-    buf = '';
+    if (bufs.stdout) appendLogLine(agent, bufs.stdout);
+    if (bufs.stderr) appendLogLine(agent, bufs.stderr);
+    bufs.stdout = '';
+    bufs.stderr = '';
     if (stoppingAgents.has(agent)) return;
     const st = readState(agent) || {};
     if (st.state === 'stopped') return;
@@ -85,8 +103,8 @@ function attachLog(agent, child) {
 function scheduleRestart(agent) {
   const st = readState(agent) || {};
   if (st.state === 'stopped') return;
-  if (MAX_RESTARTS < 1) return;
   const attempt = Number(st.restartAttempts || 0) + 1;
+  if (attempt > MAX_RESTARTS) return;
   const state = Object.assign({}, st, { restartAttempts: attempt });
   try { fs.writeFileSync(stateFile(agent), JSON.stringify(state, null, 2)); } catch {}
   const delay = BACKOFF_BASE_MS * Math.pow(2, Math.max(0, attempt - 1));
@@ -115,7 +133,8 @@ async function start(agent) {
   const entry = { child, startedAt: Date.now(), state: 'running' };
   entries.set(agent, entry);
   stoppingAgents.delete(agent);
-  const st2 = { agent, pid: child.pid, port: portFor(agent), startedAt: Date.now(), state: 'running', restarts: 0 };
+  const restartAttempts = Number((st && st.restartAttempts) || 0);
+  const st2 = { agent, pid: child.pid, port: portFor(agent), startedAt: Date.now(), state: 'running', restarts: restartAttempts, restartAttempts };
   try { fs.mkdirSync(runDir(agent), { recursive: true }); fs.writeFileSync(stateFile(agent), JSON.stringify(st2, null, 2)); } catch {}
   fs.writeFileSync(pidFile(agent), String(child.pid));
   if (process.platform !== 'win32') {
