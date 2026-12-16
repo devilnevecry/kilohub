@@ -55,7 +55,8 @@ function installCli(opts) {
   const target = options.target || targetDir();
   fs.mkdirSync(target, { recursive: true });
 
-  const names = ['kilo'].concat(AGENT_IDS.map((_, i) => 'kilo' + (i + 1)));
+  const ids = options.ids || (options.count ? Array.from({ length: options.count }, (_, i) => 'account' + (i + 1)) : AGENT_IDS);
+  const names = ['kilo'].concat(ids.map((_, i) => 'kilo' + (i + 1)));
   for (const name of names) {
     const suffix = name === 'kilo' ? '' : ' ' + name.slice('kilo'.length);
     const file = path.join(target, name + (WIN ? '.bat' : ''));
@@ -69,7 +70,7 @@ function installCli(opts) {
 
   // Remove shims for accounts that no longer exist, so `kilo7` cannot point at
   // a profile that the panel does not manage.
-  for (let i = AGENT_IDS.length + 1; i <= MAX_ACCOUNTS; i++) {
+  for (let i = ids.length + 1; i <= MAX_ACCOUNTS; i++) {
     const stale = path.join(target, 'kilo' + i + (WIN ? '.bat' : ''));
     try { fs.rmSync(stale, { force: true }); } catch { /* best effort */ }
   }
@@ -83,6 +84,20 @@ function installCli(opts) {
   return { target, names, pathState };
 }
 
+// Uninstall helper: remove every Kilohub shim from the target dir.
+function removeCliShims(opts) {
+  const options = opts || {};
+  const target = options.target || targetDir();
+  const removed = [];
+  const names = ['kilo'];
+  for (let i = 1; i <= MAX_ACCOUNTS; i++) names.push('kilo' + i);
+  for (const name of names) {
+    const file = path.join(target, name + (WIN ? '.bat' : ''));
+    try { if (fs.existsSync(file)) { fs.rmSync(file, { force: true }); removed.push(file); } } catch { /* best effort */ }
+  }
+  return { target, removed };
+}
+
 if (require.main === module) {
   try {
     const r = installCli();
@@ -94,4 +109,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { installCli, targetDir };
+module.exports = { installCli, removeCliShims, targetDir };

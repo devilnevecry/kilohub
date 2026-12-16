@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { ensureDir } = require('./util');
+const { ensureDir, writeJson } = require('./util');
 
 const CODE_ROOT = path.resolve(__dirname, '..');
 const HOME_DIR = process.env.NK_HOME ? path.resolve(process.env.NK_HOME) : CODE_ROOT;
@@ -75,7 +75,19 @@ const AGENT_IDS = Array.from({ length: ACCOUNT_COUNT }, (_, i) => 'account' + (i
 
 function accountId(n) {
   const v = clampAccountCount(n);
-  return v && v <= ACCOUNT_COUNT ? 'account' + v : null;
+  return v && v <= AGENT_IDS.length ? 'account' + v : null;
+}
+
+// Change the account count at runtime (profile removal). AGENT_IDS is mutated
+// in place — every module destructured the same array reference at require
+// time, so loops over AGENT_IDS observe the new length without a restart.
+function setAccountCount(n) {
+  const v = clampAccountCount(n);
+  if (!v) return null;
+  AGENT_IDS.length = 0;
+  for (let i = 1; i <= v; i++) AGENT_IDS.push('account' + i);
+  try { writeJson(ACCOUNTS_FILE, { version: 1, count: v }); } catch { /* best effort */ }
+  return AGENT_IDS.slice();
 }
 
 function accountNumber(id) {
@@ -233,7 +245,7 @@ function ensureProfile(id) {
 
 module.exports = {
   CODE_ROOT, HOME_DIR, DIRS, AGENT_IDS, ACCOUNT_COUNT, MAX_ACCOUNTS,
-  DEFAULT_ACCOUNT_COUNT, ACCOUNTS_FILE, accountId, accountNumber, isAgentId,
+  DEFAULT_ACCOUNT_COUNT, ACCOUNTS_FILE, accountId, accountNumber, isAgentId, setAccountCount,
   ensureDirs, profileDir, profilePaths, ensureProfile,
   findKiloBin, authToken, hasAuth, writeGitConfig, agentEnv
 };

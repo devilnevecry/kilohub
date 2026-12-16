@@ -212,8 +212,8 @@
   function toast(message, kind) {
     const root = $('#toasts');
     const el = document.createElement('div');
-    el.className = 'toast ' + (kind || '');
-    el.innerHTML = '<div>' + esc(message) + '</div>';
+    el.className = 'toast ' + (kind === 'bad' ? 'error' : kind || '');
+    el.innerHTML = '<span class="icon">' + (kind === 'bad' ? ICON_X : kind === 'warn' ? ICON_WARN : ICON_INFO) + '</span><span class="msg">' + esc(message) + '</span>';
     root.appendChild(el);
     setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateX(12px)'; }, 4200);
     setTimeout(() => el.remove(), 4700);
@@ -248,7 +248,7 @@
     b.innerHTML = '';
     const icon = document.createElement('span');
     icon.className = 'banner-icon';
-    icon.innerHTML = kind === 'error' ? '✕' : kind === 'warn' ? '⚠' : 'ℹ';
+    icon.innerHTML = kind === 'error' ? ICON_X : kind === 'warn' ? ICON_WARN : ICON_INFO;
     const txt = document.createElement('span');
     txt.className = 'banner-text';
     txt.textContent = text;
@@ -291,6 +291,16 @@
   };
   STATUS_ICON.running = STATUS_ICON.working;
   STATUS_ICON.skipped = STATUS_ICON.limit;
+
+  const svgIcon = (inner, size) => '<svg width="' + (size || 24) + '" height="' + (size || 24) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+  const ICON_X = svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 18);
+  const ICON_X_SM = svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 14);
+  const ICON_WARN = svgIcon('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>', 18);
+  const ICON_INFO = svgIcon('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>', 18);
+  const EMPTY_AGENTS = svgIcon('<circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/>', 36);
+  const EMPTY_QUEUE = svgIcon('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>', 36);
+  const EMPTY_TASKS = svgIcon('<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>', 36);
+  const EMPTY_EVENTS = svgIcon('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 36);
 
   function authOf(a) {
     const au = (a && a.auth) || {};
@@ -430,7 +440,7 @@
   function renderAgents() {
     const grid = $('#agentGrid');
     if (!state.agents.length) {
-      grid.innerHTML = '<div class="empty"><div class="empty-ico">◌</div>Загрузка аккаунтов…</div>';
+      grid.innerHTML = '<div class="empty"><div class="empty-ico">' + EMPTY_AGENTS + '</div>Загрузка аккаунтов…</div>';
       return;
     }
     const renderAgent = (a, _updating) => {
@@ -511,13 +521,13 @@
     const active = state.tasks.filter(t => ['queued', 'running'].includes(t.status)).sort((a, b) => a.createdAt - b.createdAt);
     $('#queueCount').textContent = String(active.length);
     if (!active.length) {
-      list.innerHTML = '<div class="empty"><div class="empty-ico">☕</div>Очередь пуста — можно запускать.</div>';
+      list.innerHTML = '<div class="empty"><div class="empty-ico">' + EMPTY_QUEUE + '</div>Очередь пуста — можно запускать.</div>';
       return;
     }
     const renderItem = (t, _updating) => `<div class="queue-item" data-key="${esc(t.id)}">
       <span class="qid">${esc(t.id)}</span>
       <span class="qtitle" title="${esc(t.title || t.prompt)}"><span class="qacc">${esc(t.account)}</span> · ${esc(t.title || t.prompt)}</span>
-      <button data-cancel="${esc(t.id)}" title="Отменить">✕</button>
+      <button data-cancel="${esc(t.id)}" title="Отменить" aria-label="Отменить задачу">${ICON_X_SM}</button>
     </div>`;
     keyedUpdate(list, active, renderItem, t => t.id);
   }
@@ -534,7 +544,7 @@
     const list = $('#taskList');
     const tasks = state.tasks.filter(taskMatches).slice(0, 60);
     if (!tasks.length) {
-      list.innerHTML = `<div class="empty"><div class="empty-ico">▤</div>${state.filter === 'all' ? 'Задач ещё нет. Опиши первую справа.' : 'В этом фильтре пусто.'}</div>`;
+      list.innerHTML = `<div class="empty"><div class="empty-ico">${EMPTY_TASKS}</div>${state.filter === 'all' ? 'Задач ещё нет. Опиши первую справа.' : 'В этом фильтре пусто.'}</div>`;
       return;
     }
     const renderItem = (t, _updating) => {
@@ -574,7 +584,7 @@
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const list = state.events.slice(-140);
     if (!list.length) {
-      log.innerHTML = '<div class="empty"><div class="empty-ico">⌁</div>События появятся здесь.</div>';
+      log.innerHTML = '<div class="empty"><div class="empty-ico">' + EMPTY_EVENTS + '</div>События появятся здесь.</div>';
       return;
     }
     const renderItem = (e, _updating) => {
@@ -1061,7 +1071,7 @@
     const root = $('#modalRoot');
     state.modalKind = opts.kind || '';
     root.innerHTML = `<div class="modal ${opts.size || ''}">
-      <div class="modal-head"><div><h2>${esc(opts.title)}</h2>${opts.subtitle ? '<p>' + esc(opts.subtitle) + '</p>' : ''}</div><button class="btn icon" data-modal-close>✕</button></div>
+      <div class="modal-head"><div><h2>${esc(opts.title)}</h2>${opts.subtitle ? '<p>' + esc(opts.subtitle) + '</p>' : ''}</div><button class="btn icon" data-modal-close aria-label="Закрыть">${ICON_X}</button></div>
       <div class="modal-body">${opts.body || ''}</div>
       ${opts.foot ? '<div class="modal-foot">' + opts.foot + '</div>' : ''}
     </div>`;
@@ -1440,6 +1450,13 @@
           <dt>Данные</dt><dd>${esc(s.server.home)}</dd>
           <dt>Kilo</dt><dd>${esc(s.server.kilo.found ? s.server.kilo.path + ' (' + (s.server.kilo.version || '?') + ')' : s.server.kilo.error || 'не найден')}</dd>
         </dl>
+        <div class="section-label">Диагностика и починка</div>
+        <p class="hint">Проверяет Node, Kilo CLI, профили, авторизацию и шиммы kilo/kiloN. «Починить установку» восстанавливает конфиги, пути в kilo.db и шиммы; токены не трогает.</p>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <button class="btn" id="setDoctor">Запустить диагностику</button>
+          <button class="btn" id="setRepair">Починить установку</button>
+        </div>
+        <div id="doctorOut" class="doctor-list"></div>
         <div class="section-label">Авторизация (ai-gateway)</div>
         <p class="hint">Достоверная проверка — один минимальный запрос инференса (max_tokens=1). Всего probe-запросов: <b>${fmtNum((s.authProbes && s.authProbes.total) || 0)}</b>. «Войти» открывает <code>kilo auth login</code> в изолированном профиле.</p>
         <div class="auth-list">${authRows}</div>
@@ -1480,6 +1497,30 @@
             await refresh();
           } catch (err) { toast(err.message, 'bad'); }
           b.disabled = false; b.textContent = 'Синхронизировать конфиги и AGENTS.md';
+        });
+        const renderDoctor = (d) => {
+          const out = $('#doctorOut');
+          if (!out || !d) return;
+          const rows = (d.checks || []).map(c =>
+            `<div class="doctor-row"><span class="lvl ${esc(c.level)}">${c.level === 'ok' ? 'ok' : c.level === 'warn' ? 'внимание' : 'ошибка'}</span><span class="dname">${esc(c.name)}</span><span class="ddetail">${esc(c.detail || '')}</span></div>`
+          ).join('');
+          out.innerHTML = rows + `<p class="hint">Итог: ${d.bad ? 'критичных проблем: ' + d.bad : 'критичных проблем нет'} · предупреждений: ${d.warn || 0} · аккаунтов: ${d.accounts || 0}</p>`;
+        };
+        const doctorBtnEl = $('#setDoctor');
+        if (doctorBtnEl) doctorBtnEl.addEventListener('click', async () => {
+          try { const r = await api('/api/doctor'); renderDoctor(r.diagnose); if (r.diagnose && r.diagnose.bad) toast('Диагностика: есть критичные проблемы', 'warn'); }
+          catch (err) { toast(err.message, 'bad'); }
+        });
+        const repairBtnEl = $('#setRepair');
+        if (repairBtnEl) repairBtnEl.addEventListener('click', async () => {
+          repairBtnEl.disabled = true;
+          try {
+            const r = await api('/api/repair', { method: 'POST', timeout: 120000 });
+            renderDoctor(r.diagnose);
+            toast(r.diagnose && r.diagnose.bad ? 'Частично починено — смотри диагностику' : 'Установка починена', r.diagnose && r.diagnose.bad ? 'warn' : 'ok');
+            await refresh();
+          } catch (err) { toast(err.message, 'bad'); }
+          repairBtnEl.disabled = false;
         });
         // Telegram settings: load config and render BEFORE attaching listeners
         // (otherwise #tgEnabled etc. do not exist yet and throw).
@@ -1624,7 +1665,7 @@
         <label class="field"><span>Провайдер</span><select id="pvProvider">${providerOpts}</select></label>
         <label class="field"><span>Модель</span><input id="pvModel" placeholder="CLI ID модели (например, particle-1:free)"></label>
         <label class="field"><span>Приоритет</span><input type="number" id="pvPriority" value="0" min="-10" max="10"></label>
-        <label class="field"><span>API Key</span><div class="key-field"><input type="password" id="pvKey" placeholder="Ключ будет зашифрован и скрыт"><button type="button" class="btn ghost small" id="pvKeyToggle" title="Показать/скрыть ключ" aria-label="Показать ключ">👁</button></div></label>
+        <label class="field"><span>API Key</span><div class="key-field"><input type="password" id="pvKey" placeholder="Ключ будет зашифрован и скрыт"><button type="button" class="btn ghost small" id="pvKeyToggle" title="Показать/скрыть ключ" aria-label="Показать ключ">${svgIcon('<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>', 16)}</button></div></label>
         <label class="check full"><input type="checkbox" id="pvEnabled" checked> <span>Включен</span></label>
       </div>` : ''}
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
@@ -1632,6 +1673,11 @@
         <button class="btn ghost" id="agTui">Открыть TUI</button>
         <button class="btn ghost" id="agMcp">Настроить MCP</button>
         ${providersOn ? '<button class="btn" id="pvAdd">Добавить провайдера</button>' : ''}
+      </div>
+      <div class="danger-zone">
+        <div class="section-label danger-label">Удаление профиля</div>
+        <p class="hint">Безвозвратно удалит профиль ${esc(agentId)} вместе с токеном входа и данными. Старшие профили сдвинутся на один номер вниз (например, account3 станет account2).${state.agents.length <= 1 ? ' Это последний профиль — удаление недоступно.' : ''}</p>
+        <button class="btn danger" id="agDeleteProfile" ${state.agents.length <= 1 ? 'disabled' : ''}>Удалить профиль ${esc(agentId)}</button>
       </div>`,
       foot: '<button class="btn" data-modal-close>Отмена</button><button class="btn primary" id="agSave">Сохранить</button>',
       onMount: (root) => {
@@ -1662,6 +1708,17 @@
           catch (e) { toast(e.message, 'bad'); }
         });
         $('#agMcp').addEventListener('click', () => { closeModal(); state.mcpAgent = agentId; openMcpModal(); });
+        const delProfileBtn = $('#agDeleteProfile');
+        if (delProfileBtn) delProfileBtn.addEventListener('click', async () => {
+          if (!confirm('Удалить профиль ' + agentId + ' безвозвратно?\n\nТокен входа и все данные профиля будут удалены. Старшие аккаунты сдвинутся на один номер вниз. Действие нельзя отменить.')) return;
+          delProfileBtn.disabled = true;
+          try {
+            await api('/api/agents/' + encodeURIComponent(agentId), { method: 'DELETE' });
+            toast('Профиль ' + agentId + ' удалён', 'warn');
+            closeModal();
+            await refresh();
+          } catch (e) { toast(e.message, 'bad'); delProfileBtn.disabled = false; }
+        });
         // Providers handlers (only present when the feature flag is on)
         if (providersOn) {
         $('#pvKeyToggle').addEventListener('click', () => {

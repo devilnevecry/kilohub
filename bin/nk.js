@@ -75,7 +75,7 @@ function parseFlags(argv) {
       const k = a.slice(2);
       if (k === 'no-worktree') { flags.worktree = false; continue; }
       if (k === 'worktree') { flags.worktree = true; continue; }
-      if (k === 'free' || k === 'train' || k === 'refresh' || k === 'all' || k === 'wait' || k === 'json') { flags[k] = true; continue; }
+      if (k === 'free' || k === 'train' || k === 'refresh' || k === 'all' || k === 'wait' || k === 'json' || k === 'yes' || k === 'purge') { flags[k] = true; continue; }
       const v = argv[i + 1];
       if (v !== undefined && !v.startsWith('--')) { flags[k] = v; i++; }
       else flags[k] = true;
@@ -333,10 +333,12 @@ async function cmdStore(flags) {
       for (const i of idxs) {
         const e = extras[i];
         console.log(C.b + 'Установка ' + e.name + '…' + C.x);
-        const kiloBin = require('../core/paths').findKiloBin ? require('../core/paths').findKiloBin() : null;
+        let kiloBin = null;
+        try { kiloBin = require('../core/paths').findKiloBin(); } catch { kiloBin = null; }
         const { spawnSync } = require('child_process');
-        const bin = kiloBin || 'kilo';
-        const r = spawnSync(bin, ['plugin', e.module, '-g'], { stdio: 'inherit', env: process.env });
+        const r = kiloBin
+          ? spawnSync(kiloBin.node, [kiloBin.script, 'plugin', e.module, '-g'], { stdio: 'inherit', env: process.env })
+          : spawnSync('kilo', ['plugin', e.module, '-g'], { stdio: 'inherit', env: process.env });
         console.log(r.status === 0 ? (C.g + 'Готово: ' + e.name + C.x) : (C.r + 'Ошибка установки ' + e.name + C.x));
       }
       console.log(C.d + 'Аккаунты: ' + acctList.join(', ') + C.x);
@@ -410,6 +412,81 @@ async function cmdStore(flags) {
   }
 }
 
+async function cmdDoctor(flags) {
+  const d = require('../core/doctor').diagnose();
+  if (flags.json) { console.log(JSON.stringify(d, null, 2)); return d; }
+  for (const c of d.checks) {
+    const mark = c.level === 'ok' ? C.g + '✓' + C.x : c.level === 'warn' ? C.y + '!' + C.x : C.r + '✗' + C.x;
+    console.log(mark + ' ' + pad(c.name, 28) + C.d + c.detail + C.x);
+  }
+  console.log('\n' + (d.ok ? C.g + 'OK' + C.x : C.r + 'Есть критичные проблемы' + C.x) + ` · предупреждений: ${d.warn} · аккаунтов: ${d.accounts}`);
+  console.log(C.d + 'Починить: nk repair' + C.x);
+  return d;
+}
+
+async function cmdRepair() {
+  const r = require('../core/doctor').repair();
+  for (const a of r.actions) console.log('• ' + a);
+  console.log('\n' + (r.diagnose.ok ? C.g + 'Готово, критичных проблем нет' + C.x : C.r + 'Остались проблемы — nk doctor' + C.x) + ` · предупреждений: ${r.diagnose.warn}`);
+  return r;
+}
+
+function normalizeAccountId(v) {
+  const s = String(v || '').trim();
+  if (/^\d+$/.test(s)) return 'account' + Number(s);
+  return s;
+}
+
+async function cmdProfile(rest, flags) {
+  const sub = rest[0];
+  if (!['rm', 'remove', 'delete'].includes(sub)) throw new Error('Использование: nk profile rm <accountN|N> [--yes]');
+  const id = normalizeAccountId(rest[1]);
+  if (!/^account[1-9]$/.test(id)) throw new Error('Укажи аккаунт: nk profile rm <accountN|N>');
+  if (!flags.yes) {
+    const readline = require('readline');
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await new Promise(res => rl.question(`Удалить профиль ${id} безвозвратно (токен и данные)? Старшие профили сдвинутся вниз. [y/N] `, res));
+    rl.close();
+    if (!/^y(es)?$/i.test(String(answer).trim())) { console.log('Отменено.'); return; }
+  }
+  try {
+    const r = await api('/api/agents/' + encodeURIComponent(id), { method: 'DELETE' });
+    console.log(C.g + `Профиль ${r.removed} удалён. Осталось аккаунтов: ${r.count}` + C.x);
+    if (r.shifted && r.shifted.length) console.log(C.d + 'Сдвинуты: ' + r.shifted.join(', ') + C.x);
+    return r;
+  } catch (e) {
+    if (!/не отвечает|Токен не найден/.test(e.message)) throw e;
+    // Panel is down: file-level removal (state.json is remapped on disk).
+    const profiles = require('../core/profiles');
+    const r = profiles.removeProfile(id);
+    try { require('./install-cli').installCli({ quiet: true, count: r.count }); } catch {}
+    console.log(C.g + `Профиль ${r.removed} удалён офлайн. Осталось аккаунтов: ${r.count}` + C.x);
+    if (r.shifted && r.shifted.length) console.log(C.d + 'Сдвинуты: ' + r.shifted.join(', ') + C.x);
+    return r;
+  }
+}
+
+async function cmdUninstall(flags) {
+  const { HOME_DIR: homeDir, DIRS: dirs } = require('../core/paths');
+  const { removeCliShims, targetDir } = require('./install-cli');
+  if (flags.purge && !flags.yes) throw new Error('nk uninstall --purge требует --yes (токены и данные будут удалены)');
+  const r = removeCliShims();
+  console.log('Удалены шиммы из ' + r.target + ': ' + (r.removed.length ? r.removed.map(f => path.basename(f)).join(', ') : '— (уже было чисто)'));
+  console.log(C.d + 'Строку PATH в shell-rc при необходимости удали вручную (содержит ' + targetDir() + ').' + C.x);
+  if (!flags.purge) {
+    console.log(C.y + 'Профили и данные сохранены: ' + path.join(homeDir, 'profiles') + ', ' + path.join(homeDir, 'data') + C.x);
+    console.log(C.d + 'Полное удаление с токенами: nk uninstall --purge --yes' + C.x);
+    return;
+  }
+  for (const d of [dirs.profiles, dirs.projects, dirs.worktrees, dirs.data]) {
+    const resolved = path.resolve(d);
+    if (!resolved.startsWith(path.resolve(homeDir) + path.sep)) throw new Error('Отказ: путь вне дома установки: ' + resolved);
+    fs.rmSync(resolved, { recursive: true, force: true });
+    console.log('Удалено: ' + resolved);
+  }
+  console.log(C.g + 'Kilohub полностью удалён (код проекта не тронут).' + C.x);
+}
+
 function help() {
   console.log(`Kilohub CLI
 
@@ -445,6 +522,11 @@ function help() {
                      [--calibrate остаток] [--reset-counter] [--clear]
   nk git <id> [diff|merge|rebase|discard]
   nk sync                      перезаписать конфиги, AGENTS.md, проверить git
+
+  nk doctor [--json]           диагностика установки (Node, Kilo, профили, шиммы)
+  nk repair                    починить установку (профили, конфиги, kilo.db, шиммы)
+  nk profile rm <accountN|N> [--yes]  удалить профиль (токен+данные), старшие сдвинутся
+  nk uninstall [--purge --yes] снять шиммы kilo*; с --purge также удалить профили и data
 `);
 }
 
@@ -484,6 +566,10 @@ async function main() {
   if (cmd === 'mcp') return cmdMcp(flags, rest);
   if (cmd === 'store' || cmd === 'mcp-store') return cmdStore(flags);
   if (cmd === 'quota') return cmdQuota(flags, rest);
+  if (cmd === 'doctor') return cmdDoctor(flags);
+  if (cmd === 'repair') return cmdRepair();
+  if (cmd === 'profile') return cmdProfile(rest, flags);
+  if (cmd === 'uninstall') return cmdUninstall(flags);
   if (cmd === 'sync') return cmdSync();
   if (cmd === 'git') return cmdGit(flags, rest);
   console.log('Неизвестная команда: ' + cmd + '\n');
