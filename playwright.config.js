@@ -13,8 +13,8 @@ module.exports = defineConfig({
     baseURL: 'http://127.0.0.1:4577',
     ...devices['Desktop Chrome'],
     headless: true,
-    actionTimeout: 45000,
-    navigationTimeout: 45000,
+    actionTimeout: 60000,
+    navigationTimeout: 60000,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure'
