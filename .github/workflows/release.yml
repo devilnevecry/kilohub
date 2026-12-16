@@ -11,12 +11,21 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e  # v4.3.0
         with:
           node-version: 22
+          cache: 'npm'
       - name: Release checks
         run: npm run check:release
+      - name: npm ci
+        run: npm ci
+      - name: npm test
+        run: npm test
+        env:
+          NK_FAKE_KILO: "1"
+          NK_FAKE_MODELS: "1"
+          NK_NO_TERMINAL: "1"
       - name: Build archive from git tree
         shell: bash
         run: |
@@ -54,7 +63,7 @@ jobs:
             echo "::error::package-lock.json is missing from the archive"
             exit 1
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e9274886f1ef40fe2a  # v4.6.2
         with:
           name: kilohub-${{ github.ref_name }}-${{ matrix.os }}
           path: kilohub-*
