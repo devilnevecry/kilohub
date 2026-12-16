@@ -28,6 +28,6 @@
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
     "axe-core": "^4.14.1",
-    "eslint": "^9.39.5"
+    "eslint": "^10.17.0"
   }
 }
