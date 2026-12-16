@@ -4,13 +4,38 @@ const S = require('./state');
 const quota = require('./quota');
 const git = require('./git');
 const supervisor = require('./supervisor');
+const auth = require('./auth');
 const log = require('./log');
 
 let timer = null;
 let ticking = false;
 
+// Достоверно плохой статус для выбора СВОБОДНОГО аккаунта в bestAgent:
+// нет токена или токен истёк (auth.tokenInfo), последняя проба завершилась
+// needLogin=true (auth.cache: 401/нет токена, core/auth.js probeInference),
+// либо не читается БД квоты (quota.status().dbError, core/quota.js).
+// На объекте агента (core/state.js) auth-полей нет — authState живёт только
+// в core/server.js, поэтому здесь синхронно читаем auth.tokenInfo/cache,
+// без сетевой пробы. Нет данных (кэш пуст, expired=null, проба
+// unknown/network с needLogin=false) — НЕ плохо: локальный инструмент,
+// задачи из-за отсутствия пробы не блокируем.
+function authBad(a, st) {
+  if (st && st.dbError) return true;
+  let ti = null;
+  try { ti = auth.tokenInfo(a); } catch { ti = null; }
+  if (ti && (ti.present === false || ti.expired === true)) return true;
+  const c = auth.cache.get(a);
+  if (c && c.needLogin === true) {
+    // Файл токена обновился после пробы (перелогин) — запись кэша устарела.
+    if (ti && ti.mtime && c.at && ti.mtime > c.at) return false;
+    return true;
+  }
+  return false;
+}
+
 function bestAgent(exclude) {
   let best = null;
+  let bestBad = null;
   for (const a of AGENT_IDS) {
     if (exclude && exclude.includes(a)) continue;
     const ag = S.agent(a);
@@ -18,9 +43,14 @@ function bestAgent(exclude) {
     const st = quota.status(a);
     if (st.limited) continue;
     const score = st.remaining;
-    if (!best || score > best.score) best = { agent: a, score };
+    if (authBad(a, st)) {
+      if (!bestBad || score > bestBad.score) bestBad = { agent: a, score };
+    } else if (!best || score > best.score) best = { agent: a, score };
   }
-  return best ? best.agent : null;
+  // Есть хотя бы один годный/неопределённый — плохих не выбираем. Если все
+  // кандидаты плохие, прежнее поведение: лучший по остатку квоты.
+  const pick = best || bestBad;
+  return pick ? pick.agent : null;
 }
 
 function moveQueueFromLimited() {
@@ -56,6 +86,16 @@ async function prepareWorktree(task) {
   return { ok: true, worktree: true, dir: r.dir };
 }
 
+// After an await in dispatch (prepareWorktree, jitter) the in-memory task
+// snapshot may be stale: supervisor.cancel() may have marked the task
+// cancelled in state meanwhile. Re-read fresh status; dispatch may only
+// proceed while the task is still queued. A missing task keeps the old
+// behaviour (no fresh status to block on).
+function isNoLongerQueued(taskId) {
+  const cur = S.task(taskId);
+  return !!cur && cur.status !== 'queued';
+}
+
 async function dispatch(task) {
   if (supervisor.isRunning(task.id)) return;
   if (supervisor.stopRequested()) {
@@ -67,6 +107,16 @@ async function dispatch(task) {
   const st = quota.status(task.account);
   if (st.limited) return;
   const prep = await prepareWorktree(task);
+  // Cancelled (or otherwise no longer queued) during prepareWorktree:
+  // abort before prep handling / dequeue / status writes below overwrite
+  // the terminal status. Nothing is occupied yet besides a possible
+  // worktree (kept on the cancelled task, as on any pre-start cancel);
+  // agent was never marked working and no running entry exists.
+  if (isNoLongerQueued(task.id)) {
+    S.dequeue(task.id);
+    log.info(`Задача ${task.id}: отменена во время подготовки — запуск прерван`);
+    return;
+  }
   if (!prep.ok) {
     S.updateTask(task.id, { status: 'error', error: prep.error, endedAt: Date.now() });
     S.updateAgent(task.account, { status: 'error', lastError: prep.error }, true);
@@ -85,8 +135,22 @@ async function dispatch(task) {
     const jitter = Math.floor(Math.random() * 10000);
     if (jitter) await new Promise(r => setTimeout(r, jitter));
   }
+  // Cancelled during the jitter sleep: do not spawn. The task was already
+  // dequeued above and cancel() dequeues again harmlessly; its terminal
+  // status stays untouched and the agent was never marked working.
+  if (isNoLongerQueued(task.id)) {
+    S.dequeue(task.id);
+    log.info(`Задача ${task.id}: отменена во время ожидания запуска — запуск прерван`);
+    return;
+  }
   const r = supervisor.start(task);
   if (!r.ok) {
+    if (r.cancelled || r.terminal) {
+      // start() refused a terminal/cancelled task (incl. STOP): preserve
+      // its status instead of overwriting it with 'error'.
+      S.dequeue(task.id);
+      return;
+    }
     S.updateTask(task.id, { status: 'error', error: r.error, endedAt: Date.now() });
     S.dequeue(task.id);
   }

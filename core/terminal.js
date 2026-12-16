@@ -71,7 +71,7 @@ function buildScript(agent, opts) {
       '# Kilohub — профиль ' + agent + ' (сгенерировано автоматически)',
       ...shEnvLines(agent),
       'cd -- ' + shq(project),
-      'echo "Kilohub · ' + agent + ' · ' + path.basename(project) + '"'
+      'echo ' + shq('Kilohub · ' + agent + ' · ' + path.basename(project))
     ];
     const shArgs = [shq(process.execPath), shq(bin.script)];
     if (model) shArgs.push(shq('--model'), shq(model));
@@ -109,7 +109,7 @@ function buildLoginScript(agent) {
       '# Kilohub — вход в Kilo для профиля ' + agent,
       ...shEnvLines(agent),
       'cd -- ' + shq(p.base),
-      'echo "Kilohub · вход в Kilo Gateway · ' + agent + '"',
+      'echo ' + shq('Kilohub · вход в Kilo Gateway · ' + agent),
       shq(process.execPath) + ' ' + shq(bin.script) + ' ' + shq('auth') + ' ' + shq('login')
     ];
     return { script: sh.join('\n'), authFile: p.auth, project: p.base, ext: '.sh' };

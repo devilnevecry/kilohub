@@ -805,23 +805,72 @@ async function main() {
   check('launcher: второй вызов — уже запущен', l2.code === 0 && /уже запущен/.test(l2.out), l2.out + l2.err);
   check('launcher: pid не изменился', li2.pid === li.pid, JSON.stringify({ a: li.pid, b: li2.pid }));
 
-  // Real port differs from 4577 when the requested port is busy.
-  const busy = spawn(process.execPath, ['-e', `require('http').createServer((q,s)=>s.end('busy')).listen(${PORT + 51},'127.0.0.1')`], { stdio: 'ignore' });
-  await sleep(500);
-  try { fs.rmSync(path.join(HOME, 'data', 'server.json'), { force: true }); } catch {}
-  const busylaunchEnv = { ...launchEnv, NK_PORT: String(PORT + 51) };
-  const l3 = await new Promise((resolve) => {
-    const p = spawn(process.execPath, [launchScript], { cwd: ROOT, env: busylaunchEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = ''; p.stdout.on('data', d => { out += d; });
-    p.on('exit', code => resolve({ code, out }));
+  // Real port differs from the requested one when the requested port is busy.
+  // The single-instance lock (data/server.lock) now forbids two Kilohubs at
+  // once, so this property can no longer be exercised with two servers:
+  // stop the first launcher server gracefully, occupy its port with a dummy
+  // TCP listener, then launch again and expect the next free port.
+  const lockFile16 = path.join(HOME, 'data', 'server.lock');
+  const firstPort = li.port;
+  const pidAlive16 = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  // Stop via /api/shutdown (same as stopServer above): the SIGTERM handler is
+  // registered only after bootstrap finishes (core/server.js awaits
+  // models.get/syncAll before process.on('SIGTERM')), so an early SIGTERM
+  // kills the launcher server by default action, without removing
+  // server.json/server.lock. API shutdown works as soon as it is listening.
+  const stopLauncherServer16 = async (pid, port) => {
+    if (!pid) return;
+    try {
+      const tk = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+      await fetch('http://127.0.0.1:' + port + '/api/shutdown', {
+        method: 'POST',
+        headers: { 'X-NK-Token': tk, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(5000)
+      });
+    } catch {}
+    try {
+      await waitFor(() => !pidAlive16(pid) ? true : null, 10000, 'остановка launcher-сервера pid ' + pid);
+    } catch {
+      try { process.kill(pid, 'SIGTERM'); } catch {}
+      try {
+        await waitFor(() => !pidAlive16(pid) ? true : null, 5000, 'SIGTERM launcher-сервера pid ' + pid);
+      } catch {
+        try { process.kill(pid, 'SIGKILL'); } catch {}
+        await waitFor(() => !pidAlive16(pid) ? true : null, 5000, 'SIGKILL launcher-сервера pid ' + pid).catch(() => {});
+      }
+    }
+    // Pid is dead here: any leftover server.json/server.lock are stale (the
+    // same reclaim core does for a dead pid) — remove them so the next launch
+    // or the section 21 startServer() begins from a clean state.
+    if (!pidAlive16(pid)) {
+      try { fs.rmSync(path.join(HOME, 'data', 'server.json'), { force: true }); } catch {}
+      try { fs.rmSync(lockFile16, { force: true }); } catch {}
+    }
+  };
+  await stopLauncherServer16(li.pid, firstPort);
+  const busy = require('net').createServer();
+  await new Promise((resolve, reject) => {
+    busy.once('error', reject);
+    busy.listen(firstPort, '127.0.0.1', resolve);
   });
-  const li3 = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'server.json'), 'utf8'));
-  check('launcher: занятый порт → следующий свободный', li3.port === PORT + 52 && li3.url.includes(':' + (PORT + 52)), JSON.stringify({ port: li3.port, out: l3.out }));
-  busy.kill();
-  // Stop both detached launcher servers; otherwise they outlive the test run.
-  try { process.kill(li.pid, 'SIGTERM'); } catch {}
-  try { process.kill(li3.pid, 'SIGTERM'); } catch {}
-  await sleep(500);
+  let li3 = null;
+  try {
+    const busylaunchEnv = { ...launchEnv, NK_PORT: String(firstPort) };
+    const l3 = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [launchScript], { cwd: ROOT, env: busylaunchEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = ''; p.stdout.on('data', d => { out += d; });
+      p.on('exit', code => resolve({ code, out }));
+    });
+    li3 = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'server.json'), 'utf8'));
+    check('launcher: занятый порт → следующий свободный', li3.port === firstPort + 1 && li3.url.includes(':' + (firstPort + 1)), JSON.stringify({ port: li3.port, out: l3.out }));
+  } finally {
+    // Mandatory cleanup order: close the dummy listener first, then stop
+    // the second launcher server, so later sections start clean.
+    await new Promise(resolve => busy.close(() => resolve()));
+    const infoToStop = li3 || (() => { try { return JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'server.json'), 'utf8')); } catch { return null; } })();
+    if (infoToStop && infoToStop.pid) await stopLauncherServer16(infoToStop.pid, infoToStop.port);
+  }
 
   section('17. Cross-platform code audit');
   const allSources = ['core/paths.js', 'core/mcp.js', 'core/providers.js', 'core/telegram.js', 'core/supervisor.js', 'core/terminal.js', 'core/proc.js', 'bin/launch.js', 'core/server.js']
@@ -1503,6 +1552,27 @@ async function main() {
     } finally {
       try { fs.rmSync(instRoot, { recursive: true, force: true }); } catch {}
     }
+  }
+
+  section('33. Профили: удаление с перенумерацией, doctor/repair');
+  {
+    const readTestAccounts = () => JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'accounts.json'), 'utf8'));
+    const before = await api('GET', '/api/state');
+    const n0 = before.data.agents.length;
+    check('profiles: на старте >=3 аккаунтов', n0 >= 3, String(n0));
+    const del = await api('DELETE', '/api/agents/account2');
+    check('profiles: DELETE account2 ok, count уменьшен', del.status === 200 && del.data.ok === true && del.data.count === n0 - 1, del.text.slice(0, 200));
+    check('profiles: accounts.json совпадает', readTestAccounts().count === n0 - 1, JSON.stringify(readTestAccounts()));
+    check('profiles: последний номер исчез после сдвига', !fs.existsSync(path.join(HOME, 'profiles', 'account' + n0)));
+    check('profiles: account2 на месте (бывший account3)', fs.existsSync(path.join(HOME, 'profiles', 'account2', 'data')));
+    const after = await api('GET', '/api/state');
+    check('profiles: state показывает N-1 агент', after.data.agents.length === n0 - 1 && !after.data.agents.some(a => a.id === 'account' + n0), 'agents=' + after.data.agents.map(a => a.id).join(','));
+    const badDel = await api('DELETE', '/api/agents/account9');
+    check('profiles: неизвестный аккаунт → 404', badDel.status === 404, String(badDel.status));
+    const doc = await api('GET', '/api/doctor');
+    check('doctor: диагноз с проверками', doc.status === 200 && doc.data.diagnose && Array.isArray(doc.data.diagnose.checks) && doc.data.diagnose.checks.length > 0, doc.text.slice(0, 200));
+    const rep = await api('POST', '/api/repair');
+    check('repair: действия перечислены', rep.status === 200 && rep.data.ok === true && Array.isArray(rep.data.actions) && rep.data.actions.length > 0, rep.text.slice(0, 200));
   }
 
   section('Итог');
