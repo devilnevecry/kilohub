@@ -36,12 +36,5 @@ test-results/
 .DS_Store
 Thumbs.db
 
-# screenshots: keep only 2-3 selected files, ignore the rest of docs/qa
-docs/qa/*
-!docs/qa/after/
-docs/qa/after/*
-!docs/qa/after/after-dark-1440.png
-!docs/qa/after/after-light-1440.png
-!docs/qa/after4/
-docs/qa/after4/*
-!docs/qa/after4/after4-dark-1440.png
+# Local QA captures. Published images live in docs/screenshots/.
+docs/qa/
