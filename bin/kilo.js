@@ -40,8 +40,8 @@ async function main() {
     rest = args.slice(1);
   }
   if (!account) account = await chooseAccount();
-  if (!hasAuth(account)) {
-    throw new Error(account + ' не авторизован — войди через панель или `nk open ' + account + '`, затем повтори');
+  if (!(rest[0] === 'auth' && rest[1] === 'login') && !hasAuth(account)) {
+    throw new Error(account + ' не авторизован — войди через панель или `nk profile login ' + account + '`, затем повтори');
   }
   // Profiles copied from another OS (or renamed folders) keep stale paths in
   // kilo.db; Kilo then dies with "Unexpected server error" on bootstrap.

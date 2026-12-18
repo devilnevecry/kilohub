@@ -128,6 +128,9 @@ function installKiloCli() {
 async function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) return help();
+  if (!flags.dryRun && fs.existsSync(path.join(DATA, 'server.lock'))) {
+    throw new Error('Сначала остановите пульт командой nk stop и дождитесь завершения.');
+  }
 
   console.log('\n' + C.b + 'Kilohub — установка' + C.x);
   console.log('  папка: ' + HOME + '\n');
@@ -197,7 +200,7 @@ async function main() {
     for (let i = 1; i <= count; i++) console.log('  profiles/account' + i + ', projects/account' + i);
     console.log('  data/accounts.json: count=' + count);
     console.log('  конфиги Kilo, AGENTS.md, git-идентичность');
-    if (!flags.noCli) console.log('  команды: kilo, ' + Array.from({ length: count }, (_, i) => 'kilo' + (i + 1)).join(', '));
+    if (!flags.noCli) console.log('  команды: nk, kilo, ' + Array.from({ length: count }, (_, i) => 'kilo' + (i + 1)).join(', '));
     if (flags.skipKilo || kilo.bin) console.log('\nВсё готово для установки.');
     return;
   }
@@ -256,6 +259,7 @@ async function main() {
 
   console.log('\n' + C.g + 'Готово.' + C.x);
   console.log('  Пульт:      node bin/launch.js  (или npm run launch)');
+  if (!flags.noCli) console.log('  Профили:    nk profile list · nk profile add · nk profile login 1');
   console.log('              ' + (WIN ? 'Правь запуск: platform\\windows\\start.bat' : './platform/' + (process.platform === 'darwin' ? 'macos' : 'linux') + '/start.sh'));
   console.log('  Kilo:       kilo      — выбор аккаунта');
   console.log('              kilo1..' + 'kilo' + count + ' — сразу нужный аккаунт');

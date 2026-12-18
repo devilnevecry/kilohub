@@ -1,40 +1,23 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#0b0d12">
+  <meta name="theme-color" content="#fafaf8">
   <meta name="nk-token" content="__NK_TOKEN__">
   <title>Kilohub — пульт аккаунтов</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <canvas id="asciiCanvas" aria-hidden="true"></canvas>
-  <div class="bg-glow" aria-hidden="true"></div>
+
   <div id="app" class="app">
-<header class="topbar">
-      <div class="brand">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 36 36" width="36" height="36" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#007aff"/>
-                <stop offset="100%" stop-color="#5856d6"/>
-              </linearGradient>
-            </defs>
-            <rect width="36" height="36" rx="10" fill="url(#logoGrad)"/>
-            <circle cx="18" cy="18" r="10" stroke="white" stroke-width="2" fill="none" opacity=".3"/>
-            <circle cx="18" cy="18" r="4" fill="white"/>
-            <ellipse cx="18" cy="18" rx="14" ry="3" fill="none" stroke="white" stroke-width="1" opacity=".2" transform="rotate(-15 18 18)"/>
-          </svg>
-        </div>
-        <div class="brand-text">
-          <h1>Kilohub</h1>
-          <div id="serverLine" class="server-line"><span class="dot"></span> подключение…</div>
-        </div>
-      </div>
+    <header class="topbar">
+      <a class="wordmark" href="#new"><svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M2 3h7v26H2zm10 10L22 3h9L18 16l13 13h-9L12 19z"/></svg>Kilohub</a>
+      <nav class="routes" aria-label="Разделы">
+        <a href="#new">Задача</a><a href="#accounts">Аккаунты</a><a href="#history">История</a><a href="#activity">События</a>
+      </nav>
       <div class="top-actions">
         <button class="btn icon" data-modal="models" title="Модели (M)" aria-label="Модели">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
@@ -45,7 +28,7 @@
         <button class="btn icon" data-action="sync" title="Синхронизировать конфиги и AGENTS.md" aria-label="Синхронизация">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
         </button>
-        <button id="themeBtn" class="btn icon" title="Тема (T)" aria-label="Переключить тема">
+        <button id="themeBtn" class="btn icon" title="Тема (T)" aria-label="Переключить тему">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
         </button>
         <button class="btn icon" data-modal="settings" title="Настройки" aria-label="Настройки">
@@ -60,71 +43,22 @@
     <!-- Banner: hidden by default, only renders when there's actual content -->
     <div id="banner" class="banner" hidden aria-live="polite"></div>
 
-    <main class="layout">
-      <div class="col-main">
-        <section class="section">
-          <div class="section-head">
-            <div>
-              <h2>Аккаунты</h2>
-              <p class="section-sub" id="agentsSummary">5 профилей · изолированные данные</p>
-            </div>
-            <div class="section-actions">
-              <button class="btn tinted small" data-action="refresh" title="Обновить (R)">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-                Обновить
+    <main>
+      <section id="new" class="stage" aria-labelledby="question">
+        <canvas id="asciiCanvas" aria-hidden="true"></canvas>
+        <div class="workspace">
+          <h1 id="question">Что будем делать<span>?</span></h1>
+          <div class="composer">
+            <textarea aria-label="Текст задачи" id="prompt" rows="3" placeholder="Опишите задачу…"></textarea>
+            <div class="launch">
+              <button class="adjust" aria-controls="options" aria-expanded="false" id="adjust">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+                Параметры
               </button>
+              <kbd>Ctrl ↵</kbd>
+              <button id="submit" class="btn primary">Запустить</button>
             </div>
-          </div>
-          <div id="agentGrid" class="agent-grid" aria-live="polite">
-            <div class="skeleton card"></div><div class="skeleton card"></div><div class="skeleton card"></div>
-            <div class="skeleton card"></div><div class="skeleton card"></div>
-          </div>
-        </section>
-
-        <section class="section">
-          <div class="section-head">
-            <div>
-              <h2>Задачи</h2>
-              <p class="section-sub" id="tasksSummary">последние запуски</p>
-            </div>
-            <div class="section-actions">
-              <button class="btn plain small" id="stopAll" disabled title="Остановить все запущенные и отменить очередные задачи">Стоп всё</button>
-            </div>
-            <div class="segmented" id="taskFilter" role="group" aria-label="Фильтр задач">
-              <button class="seg active" data-filter="all">Все <span class="filter-count" id="filterAll">0</span></button>
-              <button class="seg" data-filter="active">Активные <span class="filter-count" id="filterActive">0</span></button>
-              <button class="seg" data-filter="done">Готовые <span class="filter-count" id="filterDone">0</span></button>
-              <button class="seg" data-filter="error">Ошибки <span class="filter-count" id="filterError">0</span></button>
-            </div>
-          </div>
-          <div id="taskList" class="task-list"></div>
-        </section>
-      </div>
-
-      <aside class="col-side">
-        <section class="panel glass composer">
-          <div class="panel-head">
-            <h2>Новая задача</h2>
-            <span class="hint">Ctrl+Enter</span>
-          </div>
-          <div class="panel-body">
-            <label class="field">
-              <span>Задача</span>
-              <textarea id="prompt" rows="5" placeholder="Что сделать? Опиши результат, ограничения и как проверить."></textarea>
-            </label>
-
-            <div class="field targets-field">
-              <div class="targets-head">
-                <span>Кому</span>
-                <div class="target-actions">
-                  <button class="btn plain small" data-targets="all">все</button>
-                  <button class="btn plain small" data-targets="none">никто</button>
-                  <span id="targetHint" class="hint">никого</span>
-                </div>
-              </div>
-              <div id="targets" class="targets"></div>
-            </div>
-
+            <div id="options" hidden>
             <div class="row">
               <label class="field">
                 <span>Роль</span>
@@ -151,21 +85,81 @@
 
             <div class="toggle-stack">
               <label class="field switch-row">
-                <span>worktree</span>
+                <span>Отдельная рабочая копия Git (worktree)</span>
                 <div class="toggle"><input type="checkbox" id="worktree" checked role="switch" aria-checked="true"><span></span></div>
               </label>
               <label class="field switch-row">
-                <span>через оркестратор</span>
+                <span>Через оркестратор</span>
                 <div class="toggle"><input type="checkbox" id="orchestrate" role="switch" aria-checked="false"><span></span></div>
               </label>
-              <select id="orchestrator" class="compact" hidden></select>
+              <select id="orchestrator" aria-label="Оркестратор" class="compact" hidden></select>
             </div>
 
-            <button id="submit" class="btn primary" style="width: 100%; height: 44px;">Запустить</button>
-            <div id="composerNote" class="composer-note">Задача уйдёт выбранным аккаунтам. Параллельные запуски в одном репозитории изолируются worktree.</div>
+
+              <div id="composerNote" class="composer-note">Для параллельной работы в одном репозитории включите worktree.</div>
+            </div>
+          </div>
+            <div class="field targets-field">
+              <div class="targets-head">
+                <span>Кому</span>
+                <div class="target-actions">
+                  <button class="btn plain small" data-targets="all">все</button>
+                  <button class="btn plain small" data-targets="none">никто</button>
+                  <span id="targetHint" class="hint">никого</span>
+                </div>
+              </div>
+              <div id="targets" class="targets"></div>
+            </div>
+
+
+        </div>
+        <div class="stage-foot">
+          <div id="serverLine" class="server-line" role="status">Подключение…</div>
+          <a href="#accounts">К аккаунтам ↓</a>
+        </div>
+      </section>
+      <div class="layout">
+      <div class="col-main">
+        <section id="accounts" class="section">
+          <div class="section-head">
+            <div>
+              <h2>Аккаунты</h2>
+              <p class="section-sub" id="agentsSummary">Загрузка…</p>
+            </div>
+            <div class="section-actions">
+              <button class="btn tinted small" data-action="refresh" title="Обновить (R)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                Обновить
+              </button>
+            </div>
+          </div>
+          <div id="agentGrid" class="agent-grid" aria-live="polite">
+            <div class="skeleton card"></div><div class="skeleton card"></div><div class="skeleton card"></div>
+            <div class="skeleton card"></div><div class="skeleton card"></div>
           </div>
         </section>
 
+        <section id="history" class="section">
+          <div class="section-head">
+            <div>
+              <h2>История задач</h2>
+              <p class="section-sub" id="tasksSummary">последние запуски</p>
+            </div>
+            <div class="section-actions">
+              <button class="btn plain small" id="stopAll" disabled title="Остановить все запущенные и отменить очередные задачи">Остановить все</button>
+            </div>
+            <div class="segmented" id="taskFilter" role="group" aria-label="Фильтр задач">
+              <button class="seg active" data-filter="all">Все <span class="filter-count" id="filterAll">0</span></button>
+              <button class="seg" data-filter="active">Активные <span class="filter-count" id="filterActive">0</span></button>
+              <button class="seg" data-filter="done">Готовые <span class="filter-count" id="filterDone">0</span></button>
+              <button class="seg" data-filter="error">Ошибки <span class="filter-count" id="filterError">0</span></button>
+            </div>
+          </div>
+          <div id="taskList" class="task-list"></div>
+        </section>
+      </div>
+
+      <aside class="col-side" id="activity">
         <section class="panel glass queue-panel">
           <div class="panel-head">
             <h2>Очередь</h2>
@@ -188,6 +182,7 @@
           </div>
         </section>
       </aside>
+      </div>
     </main>
 
     <footer class="footer">
@@ -199,7 +194,7 @@
       <span class="sep">·</span>
       <span id="footerPort">порт: —</span>
       <span class="grow"></span>
-      <span class="hint"><kbd>N</kbd> — задача · <kbd>1–5</kbd> — аккаунты · <kbd>?</kbd> — помощь</span>
+      <span class="hint"><kbd>N</kbd> — задача · <kbd>1–9</kbd> — аккаунты · <kbd>?</kbd> — помощь</span>
     </footer>
   </div>
 

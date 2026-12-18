@@ -30,6 +30,8 @@ jobs:
           done
       - name: Lint
         run: npm run lint
+      - name: Profile CLI lifecycle
+        run: node --test tests/profile-cli.test.js
       - name: Run tests
         run: npm test
         env:
@@ -61,12 +63,15 @@ jobs:
         run: |
           set -x
           for i in 1 2 3; do
-            npx playwright install --with-deps chromium && break || sleep 20
+            if npx playwright install --with-deps chromium; then exit 0; fi
+            sleep 20
           done
+          exit 1
         timeout-minutes: 15
       - name: Run UI tests
         run: |
-          npm run test:ui 2>&1 | tee playwright-output.log || true
+          set -o pipefail
+          npm run test:ui 2>&1 | tee playwright-output.log
         timeout-minutes: 20
       - name: Upload Playwright output on failure
         if: failure()
@@ -90,7 +95,7 @@ jobs:
           cache: 'npm'
       - name: Build Linux archive from git tree
         run: |
-          NAME="kilohub-${GITHUB_REF_NAME}"
+          NAME="kilohub-${GITHUB_SHA}"
           git archive --format=tar.gz --prefix="${NAME}/" -o /tmp/"${NAME}"-linux.tar.gz HEAD
           mkdir -p /tmp/kilohub-extract && tar -xzf /tmp/"${NAME}"-linux.tar.gz -C /tmp/kilohub-extract
           echo "ARCHIVE_DIR=/tmp/kilohub-extract/${NAME}" >> "$GITHUB_ENV"
@@ -100,7 +105,9 @@ jobs:
           npm ci
         timeout-minutes: 10
       - name: npm test inside archive
-        run: npm test
+        run: |
+          cd "$ARCHIVE_DIR"
+          npm test
         env:
           NK_FAKE_KILO: "1"
           NK_FAKE_MODELS: "1"

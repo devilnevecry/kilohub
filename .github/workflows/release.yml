@@ -20,6 +20,8 @@ jobs:
         run: npm run check:release
       - name: npm ci
         run: npm ci
+      - name: Profile CLI lifecycle
+        run: node --test tests/profile-cli.test.js
       - name: npm test
         run: npm test
         env:

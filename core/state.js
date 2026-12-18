@@ -146,7 +146,7 @@ function updateAgent(aid, patch, silent) {
 
 function publicAgent(a) {
   return {
-    id: a.id, role: a.role, model: a.model, variant: a.variant, project: a.project,
+    id: a.id, name: a.name || '', role: a.role, model: a.model, variant: a.variant, project: a.project,
     worktree: a.worktree, status: a.status, lastError: a.lastError, lastTaskId: a.lastTaskId,
     mcp: a.mcp, mcpVerify: a.mcpVerify,
     quota: { ...a.quota }

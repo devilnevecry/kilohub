@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { execFileSync } = require('child_process');
 const runner = require('../core/runner');
 const { hasAuth, DIRS, AGENT_IDS } = require('../core/paths');
 const { parseAccounts } = require('../core/runner');
@@ -26,7 +26,7 @@ function base() {
 
 async function api(pathname, opts) {
   const t = token();
-  if (!t) throw new Error('Токен не найден. Запусти пульт: start.bat');
+  if (!t) throw new Error('Токен не найден. Запусти пульт: nk start');
   let res;
   try {
     res = await fetch(base() + pathname, {
@@ -437,11 +437,66 @@ function normalizeAccountId(v) {
   return s;
 }
 
+function requireStopped() {
+  if (fs.existsSync(path.join(DATA, 'server.lock'))) {
+    throw new Error('Сначала остановите пульт командой nk stop и дождитесь завершения.');
+  }
+}
+
+function install(args) {
+  execFileSync(process.execPath, [path.join(__dirname, 'install.js'), ...args], { stdio: 'inherit' });
+}
+
+function profileList(json) {
+  const stored = readJson(path.join(DATA, 'state.json'), {}).agents || {};
+  const rows = AGENT_IDS.map(id => {
+    const agent = stored[id] || {};
+    return { id, name: agent.name || '', authenticated: hasAuth(id), role: agent.role || 'code',
+      model: agent.model || null, project: agent.project || path.join(DIRS.projects, id) };
+  });
+  if (json) return console.log(JSON.stringify(rows, null, 2));
+  for (const row of rows) {
+    console.log([row.id, row.name || '—', row.authenticated ? 'вход сохранён' : 'нужен вход', row.role, row.model || 'по умолчанию', row.project].join(' · '));
+  }
+}
+
 async function cmdProfile(rest, flags) {
-  const sub = rest[0];
-  if (!['rm', 'remove', 'delete'].includes(sub)) throw new Error('Использование: nk profile rm <accountN|N> [--yes]');
+  const sub = rest[0] || 'list';
+  if (sub === 'list') return profileList(flags.json);
+  if (sub === 'add') {
+    const next = AGENT_IDS.length + 1;
+    if (next > require('../core/paths').MAX_ACCOUNTS) throw new Error('Достигнут максимум аккаунтов.');
+    if (process.env.NK_ACCOUNTS) throw new Error('Перед добавлением снимите временную настройку NK_ACCOUNTS.');
+    if (!fs.existsSync(path.join(DATA, 'state.json'))) throw new Error('Сначала выполните nk install --accounts 1');
+    install(['--accounts', String(next), '--yes', '--skip-kilo']);
+    console.log('Аккаунт account' + next + ' доступен. Для входа: kilo' + next + ' auth login');
+    return;
+  }
   const id = normalizeAccountId(rest[1]);
-  if (!/^account[1-9]$/.test(id)) throw new Error('Укажи аккаунт: nk profile rm <accountN|N>');
+  if (!AGENT_IDS.includes(id)) throw new Error('Укажите номер существующего профиля. Список: nk profile list');
+  if (sub === 'edit') {
+    const patch = {};
+    for (const [key, value] of Object.entries(flags)) {
+      if (!['name', 'role', 'project', 'model', 'variant', 'worktree'].includes(key)) throw new Error('Неизвестное поле: ' + key);
+      if (key === 'worktree') { patch.worktree = value; continue; }
+      if (typeof value !== 'string' || !value.trim()) throw new Error('Укажите значение --' + key);
+      patch[key] = value.trim();
+    }
+    if (!Object.keys(patch).length) throw new Error('Укажите --name, --role, --model, --variant, --project или --[no-]worktree');
+    if (patch.role && !['code', 'reviewer', 'tester', 'docs', 'architect', 'fast'].includes(patch.role)) throw new Error('Неизвестная роль: ' + patch.role);
+    if (patch.project) patch.project = path.resolve(patch.project);
+    if (patch.model === 'default') { patch.model = null; patch.variant = null; }
+    await api('/api/agents/' + id, { method: 'PATCH', body: patch });
+    console.log('Настройки ' + id + ' сохранены.');
+    return;
+  }
+  if (sub === 'login') {
+    execFileSync(process.execPath, [path.join(__dirname, 'kilo.js'), id.slice(7), 'auth', 'login'], { stdio: 'inherit' });
+    return;
+  }
+  if (!['rm', 'remove', 'delete'].includes(sub)) throw new Error('Доступны list, add, edit, login, rm');
+  if (process.env.NK_ACCOUNTS) throw new Error('Перед удалением снимите временную настройку NK_ACCOUNTS.');
+  if (!flags.yes && !process.stdin.isTTY) throw new Error('Для удаления без диалога требуется --yes. Старшие профили будут перенумерованы.');
   if (!flags.yes) {
     const readline = require('readline');
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -452,15 +507,23 @@ async function cmdProfile(rest, flags) {
   try {
     const r = await api('/api/agents/' + encodeURIComponent(id), { method: 'DELETE' });
     console.log(C.g + `Профиль ${r.removed} удалён. Осталось аккаунтов: ${r.count}` + C.x);
+    if (r.archive) console.log('Проект сохранён: ' + r.archive);
     if (r.shifted && r.shifted.length) console.log(C.d + 'Сдвинуты: ' + r.shifted.join(', ') + C.x);
     return r;
   } catch (e) {
     if (!/не отвечает|Токен не найден/.test(e.message)) throw e;
+    requireStopped();
     // Panel is down: file-level removal (state.json is remapped on disk).
     const profiles = require('../core/profiles');
+    const saved = readJson(path.join(DATA, 'state.json'), null);
+    if (!saved || !Array.isArray(saved.tasks)) throw new Error('Не удалось проверить список задач. Запустите пульт и повторите удаление.');
+    if (saved.tasks.some(t => ['running', 'queued'].includes(t.status) && Number(t.account?.slice(7)) >= Number(id.slice(7)))) {
+      throw new Error('Сначала завершите или отмените задачи затронутых профилей.');
+    }
     const r = profiles.removeProfile(id);
     try { require('./install-cli').installCli({ quiet: true, count: r.count }); } catch {}
     console.log(C.g + `Профиль ${r.removed} удалён офлайн. Осталось аккаунтов: ${r.count}` + C.x);
+    if (r.archive) console.log('Проект сохранён: ' + r.archive);
     if (r.shifted && r.shifted.length) console.log(C.d + 'Сдвинуты: ' + r.shifted.join(', ') + C.x);
     return r;
   }
@@ -470,6 +533,7 @@ async function cmdUninstall(flags) {
   const { HOME_DIR: homeDir, DIRS: dirs } = require('../core/paths');
   const { removeCliShims, targetDir } = require('./install-cli');
   if (flags.purge && !flags.yes) throw new Error('nk uninstall --purge требует --yes (токены и данные будут удалены)');
+  if (flags.purge) requireStopped();
   const r = removeCliShims();
   console.log('Удалены шиммы из ' + r.target + ': ' + (r.removed.length ? r.removed.map(f => path.basename(f)).join(', ') : '— (уже было чисто)'));
   console.log(C.d + 'Строку PATH в shell-rc при необходимости удали вручную (содержит ' + targetDir() + ').' + C.x);
@@ -525,8 +589,14 @@ function help() {
 
   nk doctor [--json]           диагностика установки (Node, Kilo, профили, шиммы)
   nk repair                    починить установку (профили, конфиги, kilo.db, шиммы)
+  nk install --accounts N       установить или обновить (пульт остановлен)
+  nk profile list [--json]      аккаунты и настройки без токенов
+  nk profile add                следующий профиль (после nk stop)
+  nk profile login N            войти в Kilo CLI
+  nk profile edit N --name Работа --role code --model default --project . --no-worktree
+                               изменить поля через работающий пульт
   nk profile rm <accountN|N> [--yes]  удалить профиль (токен+данные), старшие сдвинутся
-  nk uninstall [--purge --yes] снять шиммы kilo*; с --purge также удалить профили и data
+  nk uninstall [--purge --yes] снять шиммы kilo*; с --purge удалить профили, проекты, worktrees и data
 `);
 }
 
@@ -536,9 +606,8 @@ async function main() {
   const { flags, rest } = parseFlags(argv.slice(1));
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return help();
   if (cmd === 'start') {
-    const child = spawn(process.execPath, [path.join(ROOT, 'core', 'server.js'), '--open'], { detached: true, stdio: 'ignore', cwd: ROOT });
-    child.unref();
-    console.log(C.g + 'Пульт запускается…' + C.x + ' http://127.0.0.1:' + (process.env.NK_PORT || 4577));
+    execFileSync(process.execPath, [path.join(ROOT, 'bin', 'launch.js'), ...(flags['no-open'] ? ['--no-open'] : [])],
+      { stdio: 'inherit', cwd: ROOT });
     return;
   }
   if (cmd === 'stop') {
@@ -547,11 +616,18 @@ async function main() {
     for (const k of Object.keys(stoppedRuns)) { if (!stoppedRuns[k]) console.log(C.y + 'Аккаунт ' + k + ' не был запущен — остановка не требуется.' + C.x); }
     try {
       await api('/api/shutdown', { method: 'POST' });
-      console.log(C.g + 'Пульт остановлен.' + C.x);
     } catch (e) {
-      // Idempotent: stopping an already-stopped panel must not fail.
-      console.log(C.y + 'Пульт не запущен или не отвечает — остановка не требуется. (' + e.message + ')' + C.x);
+      if (fs.existsSync(path.join(DATA, 'server.lock'))) throw e;
+      console.log('Пульт не запущен.');
+      return;
     }
+    // /api/shutdown acknowledges the request before releasing the instance lock.
+    const until = Date.now() + 10000;
+    while (fs.existsSync(path.join(DATA, 'server.lock')) || fs.existsSync(SERVER_FILE)) {
+      if (Date.now() >= until) throw new Error('Пульт не завершил остановку за 10 секунд.');
+      await new Promise(resolve => setTimeout(resolve, 75));
+    }
+    console.log(C.g + 'Пульт остановлен.' + C.x);
     return;
   }
   if (cmd === 'status') return cmdStatus(flags);
@@ -568,6 +644,7 @@ async function main() {
   if (cmd === 'quota') return cmdQuota(flags, rest);
   if (cmd === 'doctor') return cmdDoctor(flags);
   if (cmd === 'repair') return cmdRepair();
+  if (cmd === 'install') return install(argv.slice(1));
   if (cmd === 'profile') return cmdProfile(rest, flags);
   if (cmd === 'uninstall') return cmdUninstall(flags);
   if (cmd === 'sync') return cmdSync();

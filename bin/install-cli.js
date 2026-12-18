@@ -50,20 +50,36 @@ function updatePath(target) {
   }
 }
 
+function shimBody(name) {
+  const script = name === 'nk' ? path.join(ROOT, 'bin', 'nk.js') : SCRIPT;
+  const suffix = name.startsWith('kilo') && name.length > 4 ? ' ' + name.slice(4) : '';
+  return WIN
+    ? '@echo off\r\nnode "' + script + '"' + suffix + ' %*\r\n'
+    : '#!/bin/sh\nexec node "' + script + '"' + suffix + ' "$@"\n';
+}
+
+function ownedShim(file, name) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  const body = shimBody(name);
+  return stat?.isFile() && stat.size === Buffer.byteLength(body) && fs.readFileSync(file, 'utf8') === body;
+}
+
 function installCli(opts) {
   const options = opts || {};
   const target = options.target || targetDir();
   fs.mkdirSync(target, { recursive: true });
 
   const ids = options.ids || (options.count ? Array.from({ length: options.count }, (_, i) => 'account' + (i + 1)) : AGENT_IDS);
-  const names = ['kilo'].concat(ids.map((_, i) => 'kilo' + (i + 1)));
+  const names = ['nk', 'kilo'].concat(ids.map((_, i) => 'kilo' + (i + 1)));
   for (const name of names) {
-    const suffix = name === 'kilo' ? '' : ' ' + name.slice('kilo'.length);
     const file = path.join(target, name + (WIN ? '.bat' : ''));
-    const body = WIN
-      ? '@echo off\r\nnode "' + SCRIPT + '"' + suffix + ' %*\r\n'
-      : '#!/bin/sh\nexec node "' + SCRIPT + '"' + suffix + ' "$@"\n';
-    fs.writeFileSync(file, body);
+    const body = shimBody(name);
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) {
+      if (!ownedShim(file, name)) console.warn('Сохранена сторонняя команда: ' + file);
+      else if (!WIN) fs.chmodSync(file, 0o755);
+      continue;
+    }
+    fs.writeFileSync(file, body, { flag: 'wx' });
     if (!WIN) fs.chmodSync(file, 0o755);
     if (!options.quiet) console.log('  установлен: ' + file);
   }
@@ -72,7 +88,7 @@ function installCli(opts) {
   // a profile that the panel does not manage.
   for (let i = ids.length + 1; i <= MAX_ACCOUNTS; i++) {
     const stale = path.join(target, 'kilo' + i + (WIN ? '.bat' : ''));
-    try { fs.rmSync(stale, { force: true }); } catch { /* best effort */ }
+    try { if (ownedShim(stale, 'kilo' + i)) fs.rmSync(stale, { force: true }); } catch { /* best effort */ }
   }
 
   const pathState = updatePath(target);
@@ -89,11 +105,11 @@ function removeCliShims(opts) {
   const options = opts || {};
   const target = options.target || targetDir();
   const removed = [];
-  const names = ['kilo'];
+  const names = ['nk', 'kilo'];
   for (let i = 1; i <= MAX_ACCOUNTS; i++) names.push('kilo' + i);
   for (const name of names) {
     const file = path.join(target, name + (WIN ? '.bat' : ''));
-    try { if (fs.existsSync(file)) { fs.rmSync(file, { force: true }); removed.push(file); } } catch { /* best effort */ }
+    try { if (ownedShim(file, name)) { fs.rmSync(file, { force: true }); removed.push(file); } } catch { /* best effort */ }
   }
   return { target, removed };
 }
@@ -101,7 +117,7 @@ function removeCliShims(opts) {
 if (require.main === module) {
   try {
     const r = installCli();
-    console.log('Готово: kilo (выбор аккаунта), ' + AGENT_IDS.map(a => 'kilo' + a.slice(-1)).join(', '));
+    console.log('Готово: nk, kilo (выбор аккаунта), ' + AGENT_IDS.map(a => 'kilo' + a.slice(-1)).join(', '));
     if (r.pathState.startsWith('manual')) process.exitCode = 0;
   } catch (e) {
     console.error('Не удалось установить ярлыки: ' + e.message);
