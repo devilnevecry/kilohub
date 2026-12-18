@@ -39,6 +39,7 @@ test.describe('Block 7: bug-fix regressions (isolated HOME)', () => {
 
   test('aria-checked follows toggle click', async ({ page }) => {
     await page.goto(ts.getBase());
+    await page.click('#adjust');
     await page.waitForSelector('label:has(#orchestrate) .toggle', { timeout: 15000 });
     const before = await page.locator('#orchestrate').getAttribute('aria-checked');
     await page.locator('label:has(#orchestrate) .toggle').click();
@@ -55,12 +56,24 @@ test.describe('Block 7: bug-fix regressions (isolated HOME)', () => {
     expect(src).toContain('if (!state.drawer) { d.hidden = true;');
   });
 
-  test('ASCII toggle does not create duplicate loops (source check)', async ({ page }) => {
+  test('ASCII background reuses the canvas without continuous drawing', async ({ page }) => {
     await page.goto(ts.getBase());
-    const src = await page.evaluate(async () => await (await fetch('/app.js')).text());
-    expect(src).toContain('if (!state.asciiEnabled || state.asciiInited) return');
-    expect(src).toContain('if (state.asciiInited) requestAnimationFrame(asciiLoop)');
-    expect(src).toContain('if (!state.asciiEnabled || !state.asciiCtx) return;');
+    await page.click('.top-actions [data-modal="settings"]');
+    const canvas = page.locator('#asciiCanvas');
+    for (let i = 0; i < 2; i++) {
+      await page.uncheck('#setAscii');
+      await expect(canvas).toBeHidden();
+      await page.check('#setAscii');
+      await expect(canvas).toBeVisible();
+    }
+    await expect(canvas).toHaveCount(1);
+    const painted = await canvas.evaluate(el => {
+      const ctx = el.getContext('2d');
+      return ctx.getImageData(0, 0, el.width, el.height).data.some(v => v > 0);
+    });
+    expect(painted).toBe(true);
+    const src = await page.evaluate(async () => (await fetch('/app.js')).text());
+    expect(src).not.toContain('requestAnimationFrame(asciiLoop)');
   });
 
   test('free-model overload message shown in task row and drawer', async ({ page }) => {

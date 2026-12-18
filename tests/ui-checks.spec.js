@@ -55,7 +55,7 @@ test.describe('Kilohub UI Auto-checks (isolated HOME)', () => {
         // (c) Contrast checks with axe-core
         const axeResults = await new AxeBuilder({ page }).analyze();
         const contrastViolations = axeResults.violations.filter(v => v.id === 'color-contrast');
-        expect(contrastViolations.length).toBe(0);
+        expect(contrastViolations.flatMap(v => v.nodes.map(n => [n.target, n.failureSummary]))).toEqual([]);
 
         // (c2) Manual contrast checks for specific elements
         const manualContrast = await page.evaluate(() => {

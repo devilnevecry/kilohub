@@ -102,10 +102,10 @@ function remapJsonFile(file, delNum, pick) {
 
 function fixProjectPath(project, oldId, newId) {
   if (!project) return project;
-  const marker = path.join('projects', oldId);
-  const s = String(project);
-  if (s.endsWith(marker)) return path.join(DIRS.projects, newId);
-  return s.split(path.sep + marker + path.sep).join(path.sep + path.join('projects', newId) + path.sep);
+  const marker = path.join(DIRS.projects, oldId);
+  const relative = path.relative(marker, path.resolve(project));
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return project;
+  return path.join(DIRS.projects, newId, relative);
 }
 
 // Remap a live state object (or the parsed state.json) after deletion.
@@ -140,9 +140,30 @@ function removeProfile(id, opts) {
   if (count <= 1) throw new Error('Нельзя удалить последний профиль');
 
   const dir = assertInsideProfile(id);
-  fs.rmSync(dir, { recursive: true, force: true });
-  shiftDir(DIRS.profiles, delNum, count);
-  shiftDir(DIRS.projects, delNum, count);
+  // A non-empty project folder blocks renumbering on Windows and POSIX.
+  // Stage both trees before discarding credentials. Undo renames on failure.
+  const stamp = require('crypto').randomUUID();
+  const tomb = path.join(DIRS.profiles, '.removed-' + stamp);
+  const archive = path.join(DIRS.projects, 'saved-' + id + '-' + stamp);
+  const moved = [];
+  function rename(src, dst) {
+    if (!fs.lstatSync(src, { throwIfNoEntry: false })) return;
+    fs.renameSync(src, dst);
+    moved.push([src, dst]);
+  }
+  try {
+    rename(path.join(DIRS.projects, id), archive);
+    rename(dir, tomb);
+    for (let n = delNum + 1; n <= count; n++) {
+      for (const root of [DIRS.profiles, DIRS.projects]) {
+        rename(path.join(root, 'account' + n), path.join(root, 'account' + (n - 1)));
+      }
+    }
+  } catch (err) {
+    for (const [src, dst] of moved.reverse()) fs.renameSync(dst, src);
+    throw err;
+  }
+  fs.rmSync(tomb, { recursive: true, force: true });
   shiftFile(DIRS.usage, '.json', delNum, count);
   shiftFile(DIRS.active, '.json', delNum, count);
   shiftDir(path.join(DIRS.data, 'runs'), delNum, count);
@@ -171,7 +192,7 @@ function removeProfile(id, opts) {
     if (next) raw.botTokens = next; else return raw.botTokens;
   });
   setAccountCount(count - 1);
-  return { removed: id, count: count - 1, shifted };
+  return { removed: id, count: count - 1, shifted, archive: fs.existsSync(archive) ? archive : null };
 }
 
 module.exports = { removeProfile, remapStateObject, isAccountId, assertInsideProfile };

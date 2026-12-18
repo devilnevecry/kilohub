@@ -105,6 +105,7 @@ test.describe('Block 1: minor UI fixes (DOM checks, isolated HOME)', () => {
   });
 
   test('5. worktree and orchestrator toggles each on its own row', async ({ page }) => {
+    await page.click('#adjust');
     const r = await page.evaluate(() => {
       const wt = document.querySelector('#worktree').closest('.switch-row');
       const or = document.querySelector('#orchestrate').closest('.switch-row');
@@ -148,3 +149,26 @@ test.describe('Block 1: minor UI fixes (DOM checks, isolated HOME)', () => {
   });
 });
 
+
+test.describe('Workspace', () => {
+  test.beforeAll(async () => { await ts.start(); });
+  test.afterAll(async () => { await ts.stop(); });
+
+  test('mobile composer sends one task to the selected profile', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(ts.getBase());
+    await expect(page.locator('#targets .active')).toHaveCount(1);
+    await page.click('[data-targets="none"]');
+    await page.click('[data-target="account2"]');
+    await page.click('#adjust');
+    await expect(page.locator('#options')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+    await page.selectOption('#role', 'tester');
+    await page.fill('#prompt', 'Проверить запуск');
+    const submitted = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/tasks'));
+    await page.press('#prompt', 'Control+Enter');
+    expect((await submitted).postDataJSON()).toMatchObject({ accounts: ['account2'], role: 'tester' });
+    await expect(page).toHaveURL(/#history$/);
+    await expect(page.locator('#taskList .task-row')).toHaveCount(1);
+  });
+});

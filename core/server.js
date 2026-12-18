@@ -644,6 +644,12 @@ async function handleApi(req, res, url, body) {
     }
     if (method === 'POST' || method === 'PATCH') {
       const patch = {};
+      if (body?.name !== undefined) {
+        if (typeof body.name !== 'string' || body.name.length > 48 || /[\r\n\t]/.test(body.name)) {
+          return fail(res, 400, 'Имя должно занимать одну строку до 48 символов');
+        }
+        patch.name = body.name.trim();
+      }
       for (const k of ['role', 'model', 'variant', 'worktree']) if (k in (body || {})) patch[k] = body[k];
       if ('project' in (body || {})) {
         const dir = path.resolve(String(body.project));

@@ -22,7 +22,7 @@
     live: {},
     events: [],
     lastStatus: {},
-    theme: localStorage.getItem('nk-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
+    theme: localStorage.getItem('nk-theme') || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
     sse: null,
     renderPending: false,
     outputPending: false,
@@ -30,15 +30,6 @@
     mcpAgent: '',
     mcpAccounts: new Set(),
     asciiEnabled: localStorage.getItem('nk-ascii') !== 'off',
-    asciiCanvas: null,
-    asciiCtx: null,
-    asciiGrid: null,
-    asciiLastFrame: 0,
-    asciiFps: 18,
-    asciiCols: 80,
-    asciiRows: 45,
-    asciiCharAtlas: null,
-    asciiReduced: false
   };
 
 /* ---------- helpers ---------- */
@@ -114,99 +105,58 @@
     container.appendChild(frag);
   }
 
-  /* ---------- ASCII Canvas Background ---------- */
-  function asciiInit() {
-    if (!state.asciiEnabled || state.asciiInited) return;
-    state.asciiInited = true;
+  // Sample a folded ribbon on a fixed grid. Redraw only on resize or theme change.
+  function drawRibbon() {
     const canvas = $('#asciiCanvas');
-    if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1);
-    state.asciiCanvas = canvas;
-    state.asciiCtx = canvas.getContext('2d', { alpha: true, desynchronized: true });
-    if (!state.asciiCtx) { state.asciiEnabled = false; return; }
-    // Prefers-reduced-motion
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    state.asciiReduced = mq.matches;
-    mq.addEventListener('change', e => { state.asciiReduced = e.matches; });
-    // Prefers-reduced-transparency
-    const mqt = window.matchMedia('(prefers-reduced-transparency: reduce)');
-    if (mqt.matches) { state.asciiEnabled = false; canvas.style.display = 'none'; }
-    // Visibility
-    document.addEventListener('visibilitychange', () => { if (document.hidden) state.asciiLastFrame = 0; });
-    window.addEventListener('blur', () => { state.asciiLastFrame = 0; });
-    // Resize
-    function resize() {
-      const w = canvas.clientWidth; const h = canvas.clientHeight;
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = w + 'px';
-      canvas.style.height = h + 'px';
-      state.asciiCols = Math.max(40, Math.floor(w / 9));
-      state.asciiRows = Math.max(25, Math.floor(h / 18));
-      asciiBuildAtlas();
-    }
-    resize();
-    new ResizeObserver(resize).observe(canvas);
-    asciiBuildAtlas();
-    requestAnimationFrame(asciiLoop);
-  }
-
-  function asciiBuildAtlas() {
-    const chars = ' .:-=+*#%@';
-    const ctx = state.asciiCtx; if (!ctx) return;
-    const cellW = 9, cellH = 18;
-    const atlas = document.createElement('canvas');
-    atlas.width = chars.length * cellW;
-    atlas.height = cellH;
-    const actx = atlas.getContext('2d');
-    actx.font = '14px monospace';
-    actx.textBaseline = 'top';
-    actx.fillStyle = '#fff';
-    for (let i = 0; i < chars.length; i++) {
-      actx.clearRect(i * cellW, 0, cellW, cellH);
-      actx.fillText(chars[i], i * cellW, 0);
-    }
-    state.asciiCharAtlas = { atlas, cellW, cellH, chars };
-  }
-
-  function asciiNoise(x, y, t) {
-    // Simple 2D noise using sine waves (fast, no external deps)
-    return Math.sin(x * 0.1 + t * 0.5) * 0.5 +
-           Math.cos(y * 0.15 - t * 0.3) * 0.5 +
-           Math.sin((x + y) * 0.08 + t * 0.2) * 0.25;
-  }
-
-  function asciiLoop(ts) {
     if (!state.asciiEnabled || !state.asciiCtx) return;
-    if (state.asciiReduced || document.hidden) { requestAnimationFrame(asciiLoop); return; }
-    const frameInterval = 1000 / state.asciiFps;
-    if (ts - state.asciiLastFrame < frameInterval) { requestAnimationFrame(asciiLoop); return; }
-    state.asciiLastFrame = ts;
+    if (!canvas.clientWidth) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = w * scale;
+    canvas.height = h * scale;
     const ctx = state.asciiCtx;
-    const w = ctx.canvas.width; const h = ctx.canvas.height;
-    const { atlas, cellW, cellH, chars } = state.asciiCharAtlas;
-    ctx.clearRect(0, 0, w, h);
-    ctx.globalAlpha = 0.07; // low contrast ~6-7%
-    for (let row = 0; row < state.asciiRows; row++) {
-      for (let col = 0; col < state.asciiCols; col++) {
-        const n = asciiNoise(col, row, ts * 0.001);
-        const idx = Math.max(0, Math.min(chars.length - 1, Math.floor((n + 1) * 0.5 * chars.length)));
-        ctx.drawImage(atlas, idx * cellW, 0, cellW, cellH, col * cellW, row * cellH, cellW, cellH);
+    ctx.scale(scale, scale);
+    const step = w < 650 ? 5 : 7;
+    ctx.font = step + 'px monospace';
+    ctx.fillStyle = state.theme === 'light' ? '#20221f' : '#efefe9';
+    for (let x = 0; x < w; x += step) {
+      const u = x / w;
+      const edge = Math.abs(u - .5) * 2;
+      const center = .48 + .16 * Math.sin(u * 7 - 2) + .09 * Math.sin(13 * u + .4);
+      for (let y = 0; y < h; y += step) {
+        const v = y / h;
+        let ink = 0;
+        for (let i = 0; i < 3; i++) {
+          const wave = center + .12 * Math.sin(9 * u + i * 1.6 + v * 3);
+          const width = .022 + .088 * Math.pow(Math.cos(7 * u + i), 2);
+          const d = (v - wave) / width;
+          ink += Math.exp(-d*d) * (.52 + .32 * Math.cos(4*d + i));
+        }
+        const grain = Math.sin(321*x + y*47) * 43758;
+        const t = grain - Math.floor(grain);
+        ink *= Math.pow(edge, 1.6) * (.6 + .65 * t);
+        if (ink < .026) continue;
+        ctx.globalAlpha = Math.min(.85, ink + .1);
+        if (ink > .48 && t > .74) ctx.fillRect(x,y-step+1,step-1,step-1);
+        else ctx.fillText('·.:+xo#%X'[Math.min(8, Math.floor(ink * 11))], x, y);
       }
     }
-    ctx.globalAlpha = 1;
-    requestAnimationFrame(asciiLoop);
+  }
+
+  function asciiInit() {
+    const canvas = $('#asciiCanvas');
+    if (state.asciiInited) return;
+    state.asciiInited = true;
+    state.asciiCtx = canvas.getContext('2d');
+    canvas.hidden = !state.asciiEnabled;
+    new ResizeObserver(drawRibbon).observe(canvas);
   }
 
   function asciiToggle(on) {
     state.asciiEnabled = on;
     localStorage.setItem('nk-ascii', on ? 'on' : 'off');
-    const canvas = $('#asciiCanvas');
-    if (canvas) canvas.style.display = on ? 'block' : 'none';
-    if (on) {
-      if (state.asciiInited) requestAnimationFrame(asciiLoop);
-      else asciiInit();
-    }
+    $('#asciiCanvas').hidden = !on;
+    drawRibbon();
   }
 
   function toast(message, kind) {
@@ -265,9 +215,10 @@
   function themeApply(t) {
     state.theme = t === 'light' ? 'light' : 'dark';
     document.documentElement.dataset.theme = state.theme;
+    drawRibbon();
     localStorage.setItem('nk-theme', state.theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = state.theme === 'light' ? '#f4f5fa' : '#0b0d12';
+    if (meta) meta.content = state.theme === 'light' ? '#fafaf8' : '#0b0d12';
   }
 
   function statusOf(a) {
@@ -412,7 +363,8 @@
       return;
     }
     line.className = 'server-line online';
-    line.innerHTML = '<span class="dot"></span> ' + esc(s.server.url) + ' · ' + (s.server.kilo.found ? 'Kilo ' + esc(s.server.kilo.version || '?') : 'Kilo не найден') + ' · pid ' + s.server.pid;
+    line.innerHTML = '<span class="dot"></span> ' + (s.server.kilo.found ? 'Пульт подключён' : 'Kilo CLI не найден');
+    line.title = s.server.url + ' · PID ' + s.server.pid;
     $('#footerKilo').textContent = s.server.kilo.found ? 'Kilo ' + (s.server.kilo.version || '?') + (s.server.kilo.fake ? ' (fake)' : '') : 'Kilo не найден';
     $('#footerPort').textContent = 'порт: ' + s.server.port;
     if (s.server.kilo.error) setBanner(s.server.kilo.error, 'warn');
@@ -459,7 +411,7 @@
         <div class="agent-top">
           <div class="avatar">${esc(a.id.replace('account', 'A'))}</div>
           <div class="agent-id">
-            <h3>${esc(a.id)}</h3>
+            <h3>${esc(a.name || a.id)}</h3>
             <div class="agent-state"><span class="status-dot ${st}"></span>${STATUS_TEXT[st]}${st === 'working' && last ? ' · ' + esc(last.id) : ''}</div>
           </div>
           <button class="agent-more" data-agent-menu="${esc(a.id)}" title="Настройки" aria-label="Настройки">⋯</button>
@@ -599,7 +551,7 @@
   function renderTargets() {
     const root = $('#targets');
     if (!root) return;
-    root.innerHTML = ACCOUNTS.map(a => `<button type="button" class="seg ${state.selected.has(a) ? 'active' : ''}" data-target="${a}" aria-pressed="${state.selected.has(a)}">${a.replace('account', 'A')}</button>`).join('');
+    root.innerHTML = ACCOUNTS.map(a => `<button type="button" class="seg ${state.selected.has(a) ? 'active' : ''}" data-target="${a}" title="${esc(state.agents.find(x => x.id === a)?.name || a)}" aria-pressed="${state.selected.has(a)}">${a.replace('account', 'A')}</button>`).join('');
     const hint = $('#targetHint');
     if (hint) hint.textContent = state.selected.size ? state.selected.size + ' из ' + ACCOUNTS.length : 'никого';
   }
@@ -609,7 +561,9 @@
     const projects = Array.from(new Set(state.agents.map(a => a.project).filter(Boolean)));
     $('#projectList').innerHTML = projects.map(p => `<option value="${esc(p)}"></option>`).join('');
     const orch = $('#orchestrator');
+    const previous = orch.value;
     orch.innerHTML = ACCOUNTS.map(a => `<option value="${a}">${a}</option>`).join('');
+    if (ACCOUNTS.includes(previous)) orch.value = previous;
     const ms = $('#model');
     const current = ms.value;
     if (!ms.dataset.built) {
@@ -643,6 +597,7 @@
   }
 
   async function submitTask() {
+    if ($('#submit').disabled) return;
     const prompt = $('#prompt').value.trim();
     if (!prompt) { toast('Опиши задачу', 'warn'); $('#prompt').focus(); return; }
     const orchestrate = $('#orchestrate').checked;
@@ -666,6 +621,7 @@
     try {
       const r = await api('/api/tasks', { method: 'POST', body });
       $('#prompt').value = '';
+      window.location.hash = 'history';
       toast(orchestrate ? 'Оркестратор получил задачу' : 'Создано задач: ' + r.tasks.length, 'ok');
       addEvent('ok', 'запуск: ' + r.tasks.map(t => t.id + '/' + t.account).join(', '));
       await refresh();
@@ -685,7 +641,8 @@
     const prev = ACCOUNTS;
     ACCOUNTS = ids.slice();
     const keep = (set) => new Set(ACCOUNTS.filter(a => prev.indexOf(a) === -1 || (set && set.has(a))));
-    state.selected = state.selected && state.selected.size ? keep(state.selected) : new Set(ACCOUNTS);
+    // Never include additional accounts in a submission without explicit selection.
+    state.selected = new Set(prev.length ? [] : [ACCOUNTS[0]]);
     state.modalAccounts = keep(state.modalAccounts);
     state.mcpAccounts = keep(state.mcpAccounts);
     if (!ACCOUNTS.includes(state.mcpAgent)) state.mcpAgent = ACCOUNTS[0] || '';
@@ -764,7 +721,17 @@
     if (t === 'hello') return;
     if (t === 'snapshot') { applySnapshot(d); return; }
     if (t === 'agent') { upsertAgent(d); scheduleRender(); return; }
-    if (t === 'agents') { (d || []).forEach(upsertAgent); scheduleRender(); return; }
+    if (t === 'agents') {
+      if (d.length !== ACCOUNTS.length) {
+        state.selected.clear();
+        renderTargets();
+        refresh().catch(() => {});
+      } else {
+        d.forEach(upsertAgent);
+        scheduleRender();
+      }
+      return;
+    }
     if (t === 'task') {
       const prev = state.tasks.find(x => x.id === d.id);
       upsertTask(d);
@@ -1441,7 +1408,7 @@
           <label class="field"><span>Тема</span><select id="setTheme"><option value="dark" ${state.theme === 'dark' ? 'selected' : ''}>Тёмная</option><option value="light" ${state.theme === 'light' ? 'selected' : ''}>Светлая</option></select></label>
           <label class="field"><span>Таймаут задачи, мин</span><input type="number" id="setTimeout" min="1" max="600" value="${esc(s.settings.taskTimeoutMin || 45)}"></label>
           <label class="check full"><input type="checkbox" id="setWorktree" ${s.settings.autoWorktree !== false ? 'checked' : ''}> <span>Автоматически создавать worktree</span></label>
-          <label class="check full"><input type="checkbox" id="setAscii" ${state.asciiEnabled ? 'checked' : ''}> <span>ASCII-фон (живой шум)</span></label>
+          <label class="check full"><input type="checkbox" id="setAscii" ${state.asciiEnabled ? 'checked' : ''}> <span>Графика из символов</span></label>
         </div>
         <div class="section-label">Сервер</div>
         <dl class="kv">
@@ -1647,6 +1614,7 @@
       kind: 'agent', title: 'Аккаунт ' + agentId, size: 'narrow',
       subtitle: 'Профиль изолирован: config, data, state, cache внутри Kilohub.',
       body: `<div class="form-grid">
+        <label class="field full"><span>Имя аккаунта</span><input id="agName" maxlength="48" value="${esc(a.name || '')}" placeholder="${esc(agentId)}"></label>
         <label class="field"><span>Роль</span><select id="agRole">${['code', 'reviewer', 'tester', 'docs', 'architect', 'fast'].map(r => `<option ${a.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
         <label class="field"><span>Worktree</span><select id="agWt"><option value="1" ${a.worktree !== false ? 'selected' : ''}>включён</option><option value="0" ${a.worktree === false ? 'selected' : ''}>выключен</option></select></label>
         <label class="field full"><span>Модель</span><select id="agModel">${opts}</select></label>
@@ -1688,6 +1656,7 @@
         $('#agSave').addEventListener('click', async () => {
           try {
             await api('/api/agents/' + encodeURIComponent(agentId), { method: 'POST', body: {
+              name: $('#agName').value.trim(),
               role: $('#agRole').value,
               model: $('#agModel').value || null,
               variant: $('#agVariant').value || null,
@@ -1713,8 +1682,8 @@
           if (!confirm('Удалить профиль ' + agentId + ' безвозвратно?\n\nТокен входа и все данные профиля будут удалены. Старшие аккаунты сдвинутся на один номер вниз. Действие нельзя отменить.')) return;
           delProfileBtn.disabled = true;
           try {
-            await api('/api/agents/' + encodeURIComponent(agentId), { method: 'DELETE' });
-            toast('Профиль ' + agentId + ' удалён', 'warn');
+            const result = await api('/api/agents/' + encodeURIComponent(agentId), { method: 'DELETE' });
+            toast('Профиль удалён.' + (result.archive ? ' Проект сохранён в ' + result.archive : ''), 'warn');
             closeModal();
             await refresh();
           } catch (e) { toast(e.message, 'bad'); delProfileBtn.disabled = false; }
@@ -1837,6 +1806,7 @@
         e.stopPropagation();
         state.selected = new Set([taskAgent.dataset.taskAgent]);
         renderTargets();
+        window.location.hash = 'new';
         $('#prompt').focus();
         return;
       }
@@ -1916,6 +1886,7 @@
         if (openEl && openEl.dataset.open) { e.preventDefault(); return openDrawer(openEl.dataset.open); }
         if (openEl && openEl.dataset.agent) { e.preventDefault(); return openAgentModal(openEl.dataset.agent); }
       }
+      if (!$('#modalRoot').hidden || state.drawer) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); return submitTask(); }
       if (typing) return;
       if (e.key === 'n') { e.preventDefault(); $('#prompt').focus(); return; }
@@ -1930,8 +1901,21 @@
       }
     });
 
+    $('#adjust').addEventListener('click', () => {
+      const options = $('#options');
+      options.hidden = !options.hidden;
+      $('#adjust').setAttribute('aria-expanded', String(!options.hidden));
+    });
+    const updateNav = () => {
+      for (const link of $$('.routes a')) {
+        if (link.hash === (window.location.hash || '#new')) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
+    };
+    window.addEventListener('hashchange', updateNav);
+    updateNav();
     $('#submit').addEventListener('click', submitTask);
-    $('#prompt').addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submitTask(); } });
+
     $('#themeBtn').addEventListener('click', () => themeApply(state.theme === 'dark' ? 'light' : 'dark'));
     $('#orchestrate').addEventListener('change', () => {
     $('#orchestrate').setAttribute('aria-checked', $('#orchestrate').checked ? 'true' : 'false');
