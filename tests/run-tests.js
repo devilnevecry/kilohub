@@ -929,19 +929,24 @@ async function main() {
   check('README: раздел безопасности на месте', docs.includes('## Безопасность'));
   check('CHANGELOG: версия 1.0.0', docs.includes('## [1.0.0]'));
   check('LICENSE создан', fs.existsSync(path.join(PROJECT, 'LICENSE')));
-  // A release archive has no .git: fall back to counting the shipped PNG files
-  // so the same 2–3 screenshot assertion still holds (weaker checks forbidden).
-  let trackedPng;
+  // Validate the same published assets in a checkout and in a release archive.
+  const readme = fs.readFileSync(path.join(PROJECT, 'README.md'), 'utf8');
+  const views = ['workspace-light', 'workspace-dark', 'accounts', 'mobile'];
+  const screenshots = fs.readdirSync(path.join(PROJECT, 'docs', 'screenshots'));
+  check('README: только опубликованные скриншоты', screenshots.length === views.length, screenshots.join(', '));
   if (fs.existsSync(path.join(REPO, '.git'))) {
-    trackedPng = execFileSync('git', ['ls-files', '--', '*.png'], { cwd: REPO, encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean).length;
-  } else {
-    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => {
-      const p = path.join(d, e.name);
-      return e.isDirectory() ? (e.name === 'node_modules' || e.name === 'data' ? [] : walk(p)) : (/\.png$/i.test(e.name) ? [p] : []);
-    });
-    trackedPng = walk(PROJECT).length;
+    const tracked = execFileSync('git', ['ls-files', '--', 'docs/screenshots'], { cwd: REPO, encoding: 'utf8' }).split(/\r?\n/);
+    check('README: все скриншоты добавлены в Git', screenshots.every(f => tracked.includes('docs/screenshots/' + f)));
   }
-  check('скриншотов 2-3', trackedPng >= 2 && trackedPng <= 3, String(trackedPng));
+  for (const view of views) {
+    const file = screenshots.find(f => f.startsWith(view + '-') && f.endsWith('.png'));
+    const url = 'docs/screenshots/' + file;
+    const linked = readme.includes('](' + url + ')') || readme.includes('src="' + url + '"');
+    const bytes = file && fs.readFileSync(path.join(PROJECT, url));
+    const digest = bytes && require('crypto').createHash('sha256').update(bytes).digest('hex').slice(0, 10);
+    check('README: скриншот ' + view, linked && bytes && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+      && file === view + '-' + digest + '.png', url);
+  }
 
   // Behavior-only checks. The previous version asserted implementation strings
   // in core/supervisor.js, core/scheduler.js and web/app.js, so harmless
