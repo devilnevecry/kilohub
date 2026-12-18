@@ -22,7 +22,14 @@ let pass = 0;
 let fail = 0;
 const failures = [];
 
+function reportFailure(message) {
+  if (process.env.GITHUB_ACTIONS !== 'true') return;
+  const text = message.replace(/%/g, '%25').replace(/[\r\n]/g, ' ');
+  console.error('::error file=tests/run-tests.js::' + text);
+}
+
 function check(name, cond, extra) {
+  if (!cond) reportFailure(name);
   if (cond) { pass++; console.log('  \x1b[32mok\x1b[0m   ' + name); }
   else { fail++; failures.push(name + (extra ? ' — ' + extra : '')); console.log('  \x1b[31mFAIL\x1b[0m ' + name + (extra ? ' — ' + extra : '')); }
 }
@@ -1592,6 +1599,8 @@ async function main() {
 }
 
 main().catch(async (e) => {
+  const frame = String(e.stack || '').match(/run-tests\.js:\d+:\d+/g);
+  reportFailure([e.name, e.code, e.cause?.code, ...(frame || [])].filter(Boolean).join(' '));
   console.error('\n\x1b[31mТесты упали:\x1b[0m ' + (e && e.stack || e));
   console.error('\nЛог сервера:\n' + logs.split('\n').slice(-60).join('\n'));
   try { await stopServer(); } catch {}
