@@ -47,7 +47,7 @@ function processIdentity(pid) {
     } else if (process.platform==='win32') {
       created=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
         '(Get-Process -Id '+pid+' -ErrorAction Stop).StartTime.ToUniversalTime().Ticks'],
-        {encoding:'utf8',timeout:3500,windowsHide:true}).trim();
+        {encoding:'utf8',timeout:3500,windowsHide:true,stdio:['ignore','pipe','ignore']}).trim();
       if (!/^\d+$/.test(created)) return null;
     } else {
       created=execFileSync('ps',['-p',String(pid),'-o','lstart='],{encoding:'utf8',timeout:3500}).trim();

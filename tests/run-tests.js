@@ -517,7 +517,7 @@ async function main() {
   const dModel = await taskWait(rModel.data.tasks[0].id, 30000);
   const changeRes = await api('POST', '/api/tasks/' + dModel.task.id + '/change-model-retry', { model: 'kilo/fake/free', variant: 'high' });
   check('change-model-retry applies model', changeRes.data.ok && changeRes.data.task.model === 'kilo/fake/free' && changeRes.data.task.variant === 'high', JSON.stringify({ status: changeRes.status, ok: changeRes.data.ok, model: changeRes.data.task && changeRes.data.task.model, variant: changeRes.data.task && changeRes.data.task.variant, error: changeRes.data.error }));
-  setControl('ok');
+  setControl('hang'); // A cancellable fixture must not finish before the stop request on a fast runner.
 
   const rstop = await api('POST', '/api/tasks', { prompt: 'for stop', accounts: ['account5'], worktree: false });
   await waitFor(async () => {
@@ -528,6 +528,7 @@ async function main() {
   check('stop accepted', stopRes.data.ok);
   const dst = await taskWait(rstop.data.tasks[0].id, 20000);
   check('stop → cancelled', dst.task.status === 'cancelled', JSON.stringify(dst.task));
+  setControl('ok');
 
   // checkpoint survives panel restart
   const beforeRestart = await api('GET', '/api/tasks/' + dc.task.id);
