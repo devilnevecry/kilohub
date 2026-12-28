@@ -1,5 +1,5 @@
 'use strict';
-/* Kilohub — интеграционные тесты на фейковом Kilo. Запуск: npm test */
+/* Kilohub — integration tests with simulated Kilo. Starting: npm test */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -9,6 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 const PROJECT = ROOT;
 const REPO = ROOT;
 const HOME = path.join(ROOT, 'data', '_test-home');
+Object.assign(process.env, { NK_HOME: HOME, NK_FAKE_KILO: '1', NK_FAKE_MODELS: '1', NK_NO_TERMINAL: '1' });
 const PORT = 4710 + Math.floor(Math.random() * 120);
 const TOKEN_FILE = path.join(HOME, 'data', 'hub.token');
 const CONTROL = path.join(HOME, 'data', 'fake-control.json');
@@ -43,7 +44,7 @@ async function waitFor(fn, ms, label) {
     try { const v = await fn(); if (v) return v; last = v; } catch (e) { last = e.message; }
     await sleep(250);
   }
-  throw new Error('Таймаут ожидания: ' + (label || '') + (last ? ' (' + JSON.stringify(last).slice(0, 200) + ')' : ''));
+  throw new Error('Timed out waiting for: ' + (label || '') + (last ? ' (' + JSON.stringify(last).slice(0, 200) + ')' : ''));
 }
 
 async function api(method, pathname, body, extraHeaders) {
@@ -138,140 +139,140 @@ async function main() {
   startServer();
   await waitServer();
 
-  section('1. Сервер и состояние');
+  section('1. Server and state');
   const h = await api('GET', '/api/health');
   check('health 200', h.status === 200 && h.data.ok);
   if (process.platform !== 'win32') {
-    check('POSIX: token-файл hub.token mode 600', (fs.statSync(TOKEN_FILE).mode & 0o777) === 0o600, 'mode=' + (fs.statSync(TOKEN_FILE).mode & 0o777).toString(8));
+    check('POSIX: token-file hub.token mode 600', (fs.statSync(TOKEN_FILE).mode & 0o777) === 0o600, 'mode=' + (fs.statSync(TOKEN_FILE).mode & 0o777).toString(8));
   }
   const st = await api('GET', '/api/state');
-  check('state: 5 аккаунтов', st.data.agents && st.data.agents.length === 5);
-  check('Kilo найден (fake)', st.data.server.kilo.found && st.data.server.kilo.fake);
-  check('токен не утёк в state', !st.text.includes(token));
+  check('state: 5 accounts', st.data.agents && st.data.agents.length === 5);
+  check('Kilo found (fake)', st.data.server.kilo.found && st.data.server.kilo.fake);
+  check('token excluded from state', !st.text.includes(token));
   const noauth = await fetch(base + '/api/state');
-  check('без токена 401', noauth.status === 401);
-  check('каталог моделей (fake)', st.data.models.count === 6 && st.data.models.freeCount === 3, JSON.stringify(st.data.models));
+  check('without token 401', noauth.status === 401);
+  check('model catalog (fake)', st.data.models.count === 6 && st.data.models.freeCount === 3, JSON.stringify(st.data.models));
 
-  section('1b. Авторизация и вход');
+  section('1b. Authentication and sign-in');
   const authReady = await waitFor(async () => {
     const r = await api('GET', '/api/state');
     return r.data.agents.every(a => a.auth && typeof a.auth.needLogin === 'boolean') ? r.data : null;
   }, 15000, 'auth state');
-  check('5 профилей без токена → нужен вход', authReady.agents.every(a => a.auth.needLogin === true), JSON.stringify(authReady.agents.map(a => [a.id, a.auth.needLogin])));
-  check('snapshot содержит счётчик probe', !!authReady.authProbes && typeof authReady.authProbes.total === 'number');
+  check('5 profiles without token → sign in required', authReady.agents.every(a => a.auth.needLogin === true), JSON.stringify(authReady.agents.map(a => [a.id, a.auth.needLogin])));
+  check('snapshot includes counter probe', !!authReady.authProbes && typeof authReady.authProbes.total === 'number');
   const login = await api('POST', '/api/agents/account2/login', {});
-  check('вход: скрипт создан', login.status === 200 && login.data.ok && login.data.spawned === false, JSON.stringify(login.data));
+  check('login script generated', login.status === 200 && login.data.ok && login.data.spawned === false, JSON.stringify(login.data));
   const loginScript = login.data.script && fs.existsSync(login.data.script) ? fs.readFileSync(login.data.script, 'utf8') : '';
-  check('вход: kilo auth login в скрипте', loginScript.includes('auth') && loginScript.includes('login'));
-  check('вход: изолированный профиль', loginScript.includes(path.join(HOME, 'profiles', 'account2')));
-  check('вход: токен не утёк в скрипт', !loginScript.includes(token));
+  check('signed in: kilo auth login in script', loginScript.includes('auth') && loginScript.includes('login'));
+  check('isolated login profile', loginScript.includes(path.join(HOME, 'profiles', 'account2')));
+  check('token excluded from login script', !loginScript.includes(token));
   const authFile2 = path.join(HOME, 'profiles', 'account2', 'data', 'kilo', 'auth.json');
   fs.mkdirSync(path.dirname(authFile2), { recursive: true });
   fs.writeFileSync(authFile2, JSON.stringify({ kilo: { type: 'oauth', access: 'test-access-value', refresh: 'test-refresh', expires: Date.now() + 3600000 } }), 'utf8');
   const authOne = await api('GET', '/api/auth?refresh=1&agent=account2');
-  check('проверка одного аккаунта', authOne.status === 200 && !!authOne.data.auth.account2, JSON.stringify(authOne.data));
-  check('fake-проверка: вход ok', authOne.data.auth.account2.ok === true && authOne.data.auth.account2.needLogin === false);
+  check('check single account', authOne.status === 200 && !!authOne.data.auth.account2, JSON.stringify(authOne.data));
+  check('fake-check: sign-in ok', authOne.data.auth.account2.ok === true && authOne.data.auth.account2.needLogin === false);
   const authStateText = JSON.stringify(authOne.data);
-  check('auth API без токена доступа', !authStateText.includes('test-access-value'));
+  check('auth API without access token', !authStateText.includes('test-access-value'));
 
-  section('2. Конфиги, AGENTS.md, git-идентичность');
+  section('2. Configuration, AGENTS.md, git-identity');
   const sync = await api('POST', '/api/sync');
   check('sync ok', sync.status === 200 && sync.data.ok);
   const cfgPath = path.join(HOME, 'profiles', 'account1', 'config', 'kilo', 'kilo.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-  check('config: модель задана', /^kilo\//.test(cfg.model || ''), cfg.model);
-  check('config: hub MCP есть', !!(cfg.mcp && cfg.mcp.hub));
-  check('config: AGENTS.md в instructions', Array.isArray(cfg.instructions) && cfg.instructions.some(x => /AGENTS\.md$/.test(x)));
+  check('config: model set', /^kilo\//.test(cfg.model || ''), cfg.model);
+  check('config: hub MCP present', !!(cfg.mcp && cfg.mcp.hub));
+  check('config: AGENTS.md in instructions', Array.isArray(cfg.instructions) && cfg.instructions.some(x => /AGENTS\.md$/.test(x)));
   {
     const center = (p) => String(p).replace(/\\/g, '/');
     const readRules = (cfg.permission && cfg.permission.read) || {};
     const denied = (p) => Object.entries(readRules).some(([pattern, action]) => action === 'deny' && pattern === center(path.join(HOME, p)) + '/**');
-    check('config: запрет чтения profiles', denied('profiles'), JSON.stringify(readRules));
-    check('config: запрет чтения data', denied('data'), JSON.stringify(readRules));
+    check('config: deny reading profiles', denied('profiles'), JSON.stringify(readRules));
+    check('config: deny reading data', denied('data'), JSON.stringify(readRules));
   }
-  check('config: собственные агенты Kilohub не добавлены', !(cfg.agent && (cfg.agent.conductor || cfg.agent.reviewer || cfg.agent.tester || cfg.agent.docs || cfg.agent.architect || cfg.agent.fast)));
-  check('config: встроенный orchestrator не переопределён', !cfg.agent || !cfg.agent.orchestrator);
+  check('config: custom agents Kilohub not added', !(cfg.agent && (cfg.agent.conductor || cfg.agent.reviewer || cfg.agent.tester || cfg.agent.docs || cfg.agent.architect || cfg.agent.fast)));
+  check('config: native orchestrator not overridden', !cfg.agent || !cfg.agent.orchestrator);
   const cfgText = fs.readFileSync(cfgPath, 'utf8');
-  check('config без токена', !cfgText.includes(token));
+  check('config without token', !cfgText.includes(token));
   const agentsMd = fs.readFileSync(path.join(HOME, 'profiles', 'account1', 'config', 'kilo', 'AGENTS.md'), 'utf8');
-  check('AGENTS.md содержит hub_delegate', agentsMd.includes('hub_delegate'));
+  check('AGENTS.md contains hub_delegate', agentsMd.includes('hub_delegate'));
   check('git test account1 ok', sync.data.git.account1.ok, JSON.stringify(sync.data.git.account1));
   check('git identity = Kilo account1', sync.data.git.account1.name === 'Kilo account1' && sync.data.git.account1.email === 'account1@kilohub.local');
 
-  section('3. Модели и пресеты');
+  section('3. Models and presets');
   const cat = await api('GET', '/api/models');
   const codePreset = cat.data.presets.find(p => p.role === 'code');
   const reasonPreset = cat.data.presets.find(p => p.role === 'reason');
-  check('пресет code → particle-1:free/high', codePreset.model === 'kilo/particle-ai/particle-1:free' && codePreset.variant === 'high', JSON.stringify(codePreset));
-  check('пресет reason → beam/max', reasonPreset.model === 'kilo/reflection/beam-1.0-501b-a23b' && reasonPreset.variant === 'max', JSON.stringify(reasonPreset));
+  check('preset code → particle-1:free/high', codePreset.model === 'kilo/particle-ai/particle-1:free' && codePreset.variant === 'high', JSON.stringify(codePreset));
+  check('preset reason → beam/max', reasonPreset.model === 'kilo/reflection/beam-1.0-501b-a23b' && reasonPreset.variant === 'max', JSON.stringify(reasonPreset));
   const apply = await api('POST', '/api/models/apply', { role: 'reason', accounts: ['account3'] });
-  check('применение пресета', apply.data.ok && apply.data.model === reasonPreset.model);
+  check('apply preset', apply.data.ok && apply.data.model === reasonPreset.model);
   const cfg3 = JSON.parse(fs.readFileSync(path.join(HOME, 'profiles', 'account3', 'config', 'kilo', 'kilo.json'), 'utf8'));
-  check('config account3 обновлён', cfg3.model === reasonPreset.model);
+  check('config account3 updated', cfg3.model === reasonPreset.model);
   const fastPreset = cat.data.presets.find(p => p.role === 'fast');
   const applyAll = await api('POST', '/api/models/apply', { role: 'fast', accounts: [] });
-  check('пресет применён ко всем 5', applyAll.data.ok && applyAll.data.accounts.length === 5, JSON.stringify(applyAll.data.accounts));
+  check('preset applied to all 5', applyAll.data.ok && applyAll.data.accounts.length === 5, JSON.stringify(applyAll.data.accounts));
   const allModels = ['account1', 'account2', 'account3', 'account4', 'account5'].every(a => {
     const c = JSON.parse(fs.readFileSync(path.join(HOME, 'profiles', a, 'config', 'kilo', 'kilo.json'), 'utf8'));
     return c.model === fastPreset.model;
   });
-  check('модель обновлена во всех конфигах', allModels, fastPreset.model);
+  check('model updated in all configs', allModels, fastPreset.model);
 
-  section('4. Задачи и квота (live step_finish)');
-  const t = await api('POST', '/api/tasks', { prompt: 'тестовая задача', accounts: ['account1', 'account2'], role: 'code', worktree: false });
-  check('создано 2 задачи', t.status === 200 && t.data.tasks.length === 2);
+  section('4. Tasks and quotas (live step_finish)');
+  const t = await api('POST', '/api/tasks', { prompt: 'sample task', accounts: ['account1', 'account2'], role: 'code', worktree: false });
+  check('created 2 tasks', t.status === 200 && t.data.tasks.length === 2);
   const ids = t.data.tasks.map(x => x.id);
   const done = await Promise.all(ids.map(id => taskWait(id)));
-  check('обе задачи done', done.every(x => x.task.status === 'done'), JSON.stringify(done.map(x => x.task.status)));
-  check('вывод содержит Fake agent', done.every(x => (x.task.output || '').includes('Fake agent')));
-  check('шаги/токены учтены', done.every(x => x.task.steps === 1 && x.task.tokens === 115), JSON.stringify(done.map(x => [x.task.steps, x.task.tokens])));
+  check('both tasks done', done.every(x => x.task.status === 'done'), JSON.stringify(done.map(x => x.task.status)));
+  check('output contains Fake agent', done.every(x => (x.task.output || '').includes('Fake agent')));
+  check('steps and tokens counted', done.every(x => x.task.steps === 1 && x.task.tokens === 115), JSON.stringify(done.map(x => [x.task.steps, x.task.tokens])));
   const st2 = await api('GET', '/api/state');
   const a1 = st2.data.agents.find(a => a.id === 'account1');
   const a2 = st2.data.agents.find(a => a.id === 'account2');
-  check('квота account1 = 1', a1.quota.used === 1, JSON.stringify(a1.quota));
-  check('квота account2 = 1', a2.quota.used === 1);
+  check('quota account1 = 1', a1.quota.used === 1, JSON.stringify(a1.quota));
+  check('quota account2 = 1', a2.quota.used === 1);
   const logText = done[0].log || '';
-  check('лог задачи содержит finish', logText.includes('finish') && logText.includes('status=done'));
+  check('task log contains finish', logText.includes('finish') && logText.includes('status=done'));
 
-  section('5. MCP: реестр, применение, проверка инструментов');
+  section('5. MCP: registry, activation and verification');
   const mcpList = await api('GET', '/api/mcp?agent=account1');
-  check('hub выбран по умолчанию', mcpList.data.servers.find(s => s.id === 'hub').selected);
-  check('реестр содержит git/fetch/playwright', ['git', 'fetch', 'playwright'].every(id => mcpList.data.servers.some(s => s.id === id)));
+  check('hub selected by default', mcpList.data.servers.find(s => s.id === 'hub').selected);
+  check('registry includes git/fetch/playwright', ['git', 'fetch', 'playwright'].every(id => mcpList.data.servers.some(s => s.id === id)));
   await api('POST', '/api/mcp/apply', { ids: ['hub', 'filesystem'], accounts: ['account2'] });
   const cfg2 = JSON.parse(fs.readFileSync(path.join(HOME, 'profiles', 'account2', 'config', 'kilo', 'kilo.json'), 'utf8'));
-  check('account2: filesystem применён', !!(cfg2.mcp && cfg2.mcp.filesystem && cfg2.mcp.filesystem.type === 'local'));
-  check('account1: filesystem не применён', !cfg.mcp.filesystem);
+  check('account2: filesystem applied', !!(cfg2.mcp && cfg2.mcp.filesystem && cfg2.mcp.filesystem.type === 'local'));
+  check('account1: filesystem not applied', !cfg.mcp.filesystem);
   await api('POST', '/api/mcp/apply', { ids: ['hub', 'filesystem'], accounts: [] });
   const everyHasFs = ['account1', 'account3', 'account4', 'account5'].every(a => {
     const c = JSON.parse(fs.readFileSync(path.join(HOME, 'profiles', a, 'config', 'kilo', 'kilo.json'), 'utf8'));
     return !!(c.mcp && c.mcp.filesystem);
   });
-  check('MCP применён всем аккаунтам', everyHasFs);
+  check('MCP applied to all accounts', everyHasFs);
   const verify = await api('POST', '/api/mcp/verify', { id: 'hub', agent: 'account1' });
   check('hub MCP: tools/list ok', verify.data.result.ok && verify.data.result.toolCount >= 6, JSON.stringify(verify.data.result).slice(0, 300));
-  check('hub MCP: инструмент delegate (Kilo: hub_delegate)', (verify.data.result.tools || []).some(x => x.name === 'delegate'));
+  check('hub MCP: tool delegate (Kilo: hub_delegate)', (verify.data.result.tools || []).some(x => x.name === 'delegate'));
   check('hub MCP: kilo mcp list connected', verify.data.result.kiloState === 'connected');
 
-  section('6. Квота: лимит, сброс, калибровка, offset');
+  section('6. Quota limit, reset, calibration, offset');
   const cal = await api('POST', '/api/quota/account3', { action: 'calibrate', value: 150 });
-  check('калибровка: used=50', cal.data.quota.used === 50 && cal.data.quota.offset === 50, JSON.stringify(cal.data.quota));
+  check('calibration: used=50', cal.data.quota.used === 50 && cal.data.quota.offset === 50, JSON.stringify(cal.data.quota));
   const adj = await api('POST', '/api/quota/account3', { action: 'adjust', value: -10 });
   check('adjust: used=40', adj.data.quota.used === 40);
   const rh = await api('POST', '/api/quota/account3', { action: 'set-reset', value: 5 });
-  check('час сброса = 5', rh.data.quota.resetHour === 5);
+  check('reset hour = 5', rh.data.quota.resetHour === 5);
   const rc = await api('POST', '/api/quota/account3', { action: 'reset' });
-  check('сброс счётчика: used=0', rc.data.quota.used === 0);
+  check('reset counter: used=0', rc.data.quota.used === 0);
   const lim = await api('POST', '/api/quota/account3', { action: 'set-limit', value: 10 });
-  check('лимит = 10', lim.data.quota.limit === 10);
+  check('limited = 10', lim.data.quota.limit === 10);
   await api('POST', '/api/quota/account3', { action: 'set-limit', value: 200 });
   const saved = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'state.json'), 'utf8'));
-  check('offset сохранён в state.json', saved.agents.account3.quota.offset === 0 && saved.agents.account3.quota.resetHour === 5);
+  check('offset saved to state.json', saved.agents.account3.quota.offset === 0 && saved.agents.account3.quota.resetHour === 5);
   await api('POST', '/api/quota/account3', { action: 'set-limit', value: 10 });
   await api('POST', '/api/quota/account3', { action: 'calibrate', value: 0 });
   const warnState = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'state.json'), 'utf8'));
   const w = warnState.agents.account3.quota.warnings || {};
-  check('предупреждения 80/95/100 зафиксированы', !!w['80'] && !!w['95'] && !!w['100'], JSON.stringify(w));
-  check('превышение лимита → status limited', (await api('GET', '/api/state')).data.agents.find(a => a.id === 'account3').quota.limited === true);
+  check('warnings 80/95/100 recorded', !!w['80'] && !!w['95'] && !!w['100'], JSON.stringify(w));
+  check('limit exceeded → status limited', (await api('GET', '/api/state')).data.agents.find(a => a.id === 'account3').quota.limited === true);
   await api('POST', '/api/quota/account3', { action: 'set-limit', value: 200 });
   await api('POST', '/api/quota/account3', { action: 'clear' });
   await api('POST', '/api/quota/account3', { action: 'reset' });
@@ -279,87 +280,96 @@ async function main() {
   section('7. Worktree, diff, merge, discard');
   const repo = path.join(HOME, 'projects', 'repo');
   gitSetup(repo);
-  const wt = await api('POST', '/api/tasks', { prompt: '[write] добавь файл', accounts: ['account4'], project: repo, worktree: true });
+  for (const accounts of [[], ['account1', 'invalid']]) {
+    const invalid = await api('POST', '/api/tasks', { accounts, prompt: 'Reject ambiguous assignments' });
+    check('Invalid selection cannot dispatch to every account', invalid.status === 400);
+  }
+  const wt = await api('POST', '/api/tasks', { prompt: '[write] add file', accounts: ['account4'], project: repo, worktree: true });
   const wtDone = await taskWait(wt.data.tasks[0].id, 60000);
-  check('worktree задача done', wtDone.task.status === 'done', JSON.stringify(wtDone.task));
-  check('ветка agent/account4/...', /^agent\/account4\//.test(wtDone.task.branch || ''), wtDone.task.branch);
-  check('worktree создан', !!wtDone.task.worktreeDir && fs.existsSync(wtDone.task.worktreeDir));
+  check('worktree new task done', wtDone.task.status === 'done', JSON.stringify(wtDone.task));
+  check('branch agent/account4/...', /^agent\/account4\//.test(wtDone.task.branch || ''), wtDone.task.branch);
+  check('worktree created', !!wtDone.task.worktreeDir && fs.existsSync(wtDone.task.worktreeDir));
   const diff = await api('GET', '/api/tasks/' + wtDone.task.id + '/diff');
-  check('diff видит agent-output.txt', (diff.data.files || []).includes('agent-output.txt'), JSON.stringify(diff.data.files));
+  check('diff detects agent-output.txt', (diff.data.files || []).includes('agent-output.txt'), JSON.stringify(diff.data.files));
   const merge = await api('POST', '/api/tasks/' + wtDone.task.id + '/merge', {});
   check('merge ok', merge.status === 200 && merge.data.ok, JSON.stringify(merge.data));
-  check('файл появился в проекте', fs.existsSync(path.join(repo, 'agent-output.txt')));
+  check('file added to project', fs.existsSync(path.join(repo, 'agent-output.txt')));
+  const retained = path.join(wtDone.task.worktreeDir, 'uncommitted.txt');
+  fs.writeFileSync(retained, 'preserve during retry');
+  const reused = await require('../core/git').createWorktree(wtDone.task, { project: repo });
+  check('Retry preserves pending changes', reused.ok && reused.dir === wtDone.task.worktreeDir &&
+    fs.readFileSync(retained, 'utf8') === 'preserve during retry');
   const disc = await api('POST', '/api/tasks/' + wtDone.task.id + '/discard', {});
   check('discard ok', disc.data.ok && !fs.existsSync(wtDone.task.worktreeDir));
 
-  section('7b. Два агента параллельно в одном репозитории');
-  const par = await api('POST', '/api/tasks', { prompt: 'параллельная задача без записи', accounts: ['account4', 'account5'], project: repo, worktree: true });
+  section('7b. Two agents in one repository');
+  const par = await api('POST', '/api/tasks', { prompt: 'parallel task without writes', accounts: ['account4', 'account5'], project: repo, worktree: true });
   const parDone = await Promise.all(par.data.tasks.map(x => taskWait(x.id, 60000)));
   const wts = parDone.map(x => x.task.worktreeDir);
-  check('обе параллельные задачи done', parDone.every(x => x.task.status === 'done'), JSON.stringify(parDone.map(x => x.task.status)));
-  check('worktree у каждой задачи свой', wts.every(Boolean) && wts[0] !== wts[1] && wts.every(d => fs.existsSync(d)), JSON.stringify(wts));
+  check('both parallel tasks done', parDone.every(x => x.task.status === 'done'), JSON.stringify(parDone.map(x => x.task.status)));
+  check('worktree each task has its own', wts.every(Boolean) && wts[0] !== wts[1] && wts.every(d => fs.existsSync(d)), JSON.stringify(wts));
   const branches = parDone.map(x => x.task.branch);
-  check('ветки не пересекаются', branches.every(Boolean) && branches[0] !== branches[1], JSON.stringify(branches));
+  check('distinct branches', branches.every(Boolean) && branches[0] !== branches[1], JSON.stringify(branches));
   const reb = await api('POST', '/api/tasks/' + parDone[0].task.id + '/rebase', {});
-  check('rebase из панели ok', reb.data.ok, JSON.stringify(reb.data));
+  check('rebase from dashboard ok', reb.data.ok, JSON.stringify(reb.data));
   const discA = await api('POST', '/api/tasks/' + parDone[0].task.id + '/discard', {});
   const discB = await api('POST', '/api/tasks/' + parDone[1].task.id + '/discard', {});
-  check('оба worktree удалены', discA.data.ok && discB.data.ok && wts.every(d => !fs.existsSync(d)));
+  check('both worktree removed', discA.data.ok && discB.data.ok && wts.every(d => !fs.existsSync(d)));
 
-  section('8. Отмена зависшей задачи');
+  section('8. Cancel a hanging task');
   setControl('hang');
-  const hang = await api('POST', '/api/tasks', { prompt: 'зависни', accounts: ['account5'], worktree: false });
+  const hang = await api('POST', '/api/tasks', { prompt: 'hang', accounts: ['account5'], worktree: false });
   const hid = hang.data.tasks[0].id;
   await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + hid);
     return r.data.task.status === 'running';
   }, 20000, 'running');
   const cancel = await api('POST', '/api/tasks/' + hid + '/cancel', {});
-  check('cancel принят', cancel.data.ok);
+  check('cancel accepted', cancel.data.ok);
   const hd = await taskWait(hid, 20000);
-  check('задача cancelled', hd.task.status === 'cancelled', JSON.stringify(hd.task));
+  check('new task cancelled', hd.task.status === 'cancelled', JSON.stringify(hd.task));
   const stAfter = await api('GET', '/api/state');
-  check('account5 снова idle', stAfter.data.agents.find(a => a.id === 'account5').status === 'idle');
+  check('account5 again idle', stAfter.data.agents.find(a => a.id === 'account5').status === 'idle');
   setControl('ok');
 
-  section('9. 429 / limit и автоперенос очереди');
+  section('9. 429 / limit and automatic queue transfer');
   setControl('limit');
-  const limTask = await api('POST', '/api/tasks', { prompt: 'получи 429', accounts: ['account1'], worktree: false });
+  const limTask = await api('POST', '/api/tasks', { prompt: 'get 429', accounts: ['account1'], worktree: false });
   const limDone = await taskWait(limTask.data.tasks[0].id, 30000);
   check('429 → error', limDone.task.status === 'error' && /429|rate|limit/i.test(limDone.task.error || ''), limDone.task.error);
   const stLim = await api('GET', '/api/state');
-  check('account1 помечен limited', stLim.data.agents.find(a => a.id === 'account1').quota.limited === true);
+  check('account1 marked limited', stLim.data.agents.find(a => a.id === 'account1').quota.limited === true);
   setControl('ok');
-  const moved = await api('POST', '/api/tasks', { prompt: 'после лимита', accounts: ['account1'], worktree: false });
+  const moved = await api('POST', '/api/tasks', { prompt: 'after limit', accounts: ['account1'], worktree: false });
   const movedDone = await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + moved.data.tasks[0].id);
     if (r.data.task.status === 'done') return r.data;
     return null;
   }, 30000, 'reassigned task');
-  check('очередь перенесена с account1', movedDone.task.account !== 'account1' && ['account2', 'account3', 'account4', 'account5'].includes(movedDone.task.account), movedDone.task.account);
-  check('перенесённая задача done', movedDone.task.status === 'done');
+  check('queue moved from account1', movedDone.task.account !== 'account1' && ['account2', 'account3', 'account4', 'account5'].includes(movedDone.task.account), movedDone.task.account);
+  check('transferred task done', movedDone.task.status === 'done');
   await api('POST', '/api/quota/account1', { action: 'clear' });
 
-  section('10. Делегирование через hub API');
-  const del = await api('POST', '/api/hub/delegate', { prompt: 'делегированная задача', accounts: ['account3'], worktree: false }, { 'X-NK-Agent': 'account1' });
-  check('delegate создал задачу', del.data.ok && del.data.tasks.length === 1);
+  section('10. Delegation via hub API');
+  const del = await api('POST', '/api/hub/delegate', { prompt: 'delegated task', accounts: ['account3'], worktree: false }, { 'X-NK-Agent': 'account1' });
+  check('delegate created task', del.data.ok && del.data.tasks.length === 1);
   const delDone = await taskWait(del.data.tasks[0].id, 30000);
-  check('делегированная done', delDone.task.status === 'done');
+  check('delegated done', delDone.task.status === 'done');
   check('source = orchestrator', delDone.task.source === 'orchestrator');
-  check('вывод делегированной', (delDone.task.output || '').includes('Fake agent'));
+  check('delegated output', (delDone.task.output || '').includes('Fake agent'));
 
-  section('10b. Оркестратор без делегирования → error + автоповтор');
-  const badOrch = await api('POST', '/api/tasks', { prompt: 'оркестратор без делегирования', mode: 'orchestrator', orchestrator: 'account2', worktree: false });
+  section('10b. Orchestrator without delegating → error + automatic retry');
+  const badOrch = await api('POST', '/api/tasks', { prompt: 'orchestrator without delegating', mode: 'orchestrator', orchestrator: 'account2', worktree: false });
   const badId = badOrch.data.tasks[0].id;
   const badDone = await taskWait(badId, 30000);
-  check('оркестратор без детей → error', badDone.task.status === 'error' && /без делегирования/.test(badDone.task.error || ''), JSON.stringify(badDone.task));
+  check('orchestrator without children → error', badDone.task.status === 'error' && /without delegating/.test(badDone.task.error || ''), JSON.stringify(badDone.task));
   const retryTask = await waitFor(async () => {
     const st = await api('GET', '/api/state');
     return st.data.tasks.find(x => x.retryOf === badId) || null;
-  }, 15000, 'автоповтор оркестратора');
-  check('автоповтор создан', retryTask.role === 'orchestrator' && retryTask.account === 'account2');
+  }, 15000, 'orchestrator retry');
+  check('retry created', retryTask.role === 'orchestrator' && retryTask.account === 'account2');
   const retryDone = await taskWait(retryTask.id, 30000);
-  check('автоповтор не плодит новые попытки', retryDone.task.status === 'error' && !(await api('GET', '/api/state')).data.tasks.some(x => x.retryOf === retryTask.id));
+  check('no additional retries', retryDone.task.status === 'error' && !(await api('GET', '/api/state')).data.tasks.some(x => x.retryOf === retryTask.id));
 
   section('11. SSE');
   const ctrl = new AbortController();
@@ -376,7 +386,7 @@ async function main() {
     check('SSE hello/snapshot', false, e.message);
   } finally { ctrl.abort(); }
 
-  section('12. Второй экземпляр и перезапуск');
+  section('12. Second instance and restart');
   const second = (() => {
     try {
       return execFileSync(process.execPath, [path.join(ROOT, 'core', 'server.js')], {
@@ -385,18 +395,18 @@ async function main() {
       });
     } catch (e) { return String(e.stdout || '') + String(e.stderr || ''); }
   })();
-  check('второй экземпляр не стартует', /уже запущен/.test(second), second.slice(0, 200));
+  check('cannot start a second instance', /already running/.test(second), second.slice(0, 200));
 
   await stopServer();
   startServer();
   await waitServer();
   const st3 = await api('GET', '/api/state');
   const a3r = st3.data.agents.find(a => a.id === 'account3');
-  check('после рестарта resetHour=5', a3r.quota.resetHour === 5, JSON.stringify(a3r.quota));
-  check('после рестарта задачи сохранились', st3.data.tasks.length >= 5);
-  check('после рестарта нет working', st3.data.agents.every(a => a.status !== 'working'));
+  check('after restart resetHour=5', a3r.quota.resetHour === 5, JSON.stringify(a3r.quota));
+  check('tasks persist after restart', st3.data.tasks.length >= 5);
+  check('restart clears working', st3.data.agents.every(a => a.status !== 'working'));
 
-  section('13. Повтор/продолжение: backoff, checkpoints, actions');
+  section('13. Retry and resume: backoff, checkpoints, actions');
 
   // unit: backoff configuration from env (milliseconds in tests)
   {
@@ -404,56 +414,56 @@ async function main() {
     process.env.NK_RETRY_BASE_MS = '60';
     delete require.cache[require.resolve(path.join(ROOT, 'core', 'supervisor.js'))];
     const sup = require(path.join(ROOT, 'core', 'supervisor.js'));
-    check('retryBaseMs читает env (мс)', sup.retryBaseMs() === 60, String(sup.retryBaseMs()));
+    check('retryBaseMs reads env (ms)', sup.retryBaseMs() === 60, String(sup.retryBaseMs()));
     const d0 = sup.retryDelay(0), d2 = sup.retryDelay(2);
-    check('backoff растёт', d2 > d0, `${d0} → ${d2}`);
-    check('backoff в мс (быстро)', d0 < 200, String(d0));
+    check('backoff increases', d2 > d0, `${d0} → ${d2}`);
+    check('backoff in ms (fast)', d0 < 200, String(d0));
     if (priorBase === undefined) delete process.env.NK_RETRY_BASE_MS;
     else process.env.NK_RETRY_BASE_MS = priorBase;
   }
 
   // 429 -> transient autoretry -> success (control flips to ok after first attempt)
   setControl('limit');
-  const r429 = await api('POST', '/api/tasks', { prompt: 'автоповтор 429', accounts: ['account1'], worktree: false });
+  const r429 = await api('POST', '/api/tasks', { prompt: 'automatic retry 429', accounts: ['account1'], worktree: false });
   const id429 = r429.data.tasks[0].id;
   await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + id429);
     return r.data.task.retryCount >= 1 ? r.data : null;
-  }, 15000, 'retryCount после 429');
-  check('429 → retryCount увеличен', (await api('GET', '/api/tasks/' + id429)).data.task.retryCount >= 1);
+  }, 15000, 'retryCount after 429');
+  check('429 → retryCount increased', (await api('GET', '/api/tasks/' + id429)).data.task.retryCount >= 1);
   // 429 marks the account limited for 60s; clear it so the scheduled retry can run.
   await api('POST', '/api/quota/account1', { action: 'clear' });
   setControl('ok');
   const done429 = await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + id429);
     return r.data.task.status === 'done' ? r.data : null;
-  }, 30000, 'автоповтор после 429');
-  check('429 → автоповтор → done', done429.task.status === 'done', JSON.stringify(done429.task));
+  }, 30000, 'automatic retry after 429');
+  check('429 → automatic retry → done', done429.task.status === 'done', JSON.stringify(done429.task));
   await api('POST', '/api/quota/account1', { action: 'clear' });
 
   // 5xx -> transient autoretry
   setControl('server-error');
-  const r5 = await api('POST', '/api/tasks', { prompt: 'автоповтор 503', accounts: ['account2'], worktree: false });
+  const r5 = await api('POST', '/api/tasks', { prompt: 'automatic retry 503', accounts: ['account2'], worktree: false });
   const id5 = r5.data.tasks[0].id;
   await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + id5);
     return r.data.task.retryCount >= 1 ? r.data : null;
-  }, 15000, 'retryCount после 503');
+  }, 15000, 'retryCount after 503');
   setControl('ok');
   const done5 = await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + id5);
     return r.data.task.status === 'done' ? r.data : null;
-  }, 30000, 'автоповтор после 503');
-  check('5xx → автоповтор → done', done5.task.status === 'done', JSON.stringify(done5.task));
+  }, 30000, 'automatic retry after 503');
+  check('5xx → automatic retry → done', done5.task.status === 'done', JSON.stringify(done5.task));
 
   // 401 -> no retry, clear message
   setControl('auth-error');
-  const r401 = await api('POST', '/api/tasks', { prompt: '401 без ретрая', accounts: ['account3'], worktree: false });
+  const r401 = await api('POST', '/api/tasks', { prompt: '401 without retry', accounts: ['account3'], worktree: false });
   const d401 = await taskWait(r401.data.tasks[0].id, 30000);
   check('401 → error', d401.task.status === 'error', JSON.stringify(d401.task));
   check('401 → retryCount = 0', d401.task.retryCount === 0, String(d401.task.retryCount));
-  check('401 → понятный текст', /401|unauthorized|invalid token/i.test(d401.task.error || ''), d401.task.error);
-  check('401 → нет планирования повтора', !logs.includes('планирую автоповтор') || !logs.slice(logs.lastIndexOf('401 без ретрая')).includes('планирую автоповтор'));
+  check('401 → clear message', /401|unauthorized|invalid token/i.test(d401.task.error || ''), d401.task.error);
+  check('401 → no scheduled retry', !logs.includes('retry scheduled') || !logs.slice(logs.lastIndexOf('401 without retry')).includes('retry scheduled'));
   setControl('ok');
 
   // 3 failures -> final error with message
@@ -463,59 +473,59 @@ async function main() {
     check('retryMax = 3', sup.retryMax() === 3, String(sup.retryMax()));
   }
   setControl('server-error');
-  const r3 = await api('POST', '/api/tasks', { prompt: 'три неудачи', accounts: ['account4'], worktree: false });
+  const r3 = await api('POST', '/api/tasks', { prompt: 'three failures', accounts: ['account4'], worktree: false });
   const id3 = r3.data.tasks[0].id;
   const fail3 = await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + id3);
-    return /макс/.test(r.data.task.error || '') ? r.data : null;
-  }, 40000, '3 неудачи');
-  check('3 неудачи → error', fail3.task.status === 'error', JSON.stringify(fail3.task));
-  check('3 неудачи → понятный текст', /макс/.test(fail3.task.error || ''), fail3.task.error);
+    return /Retry limit exceeded/.test(r.data.task.error || '') ? r.data : null;
+  }, 40000, '3 failures');
+  check('3 failures → error', fail3.task.status === 'error', JSON.stringify(fail3.task));
+  check('3 failures → clear message', /Retry limit exceeded/.test(fail3.task.error || ''), fail3.task.error);
   setControl('ok');
 
   // crash mid-orchestrator: checkpoint recorded, continue-from reuses session
   fs.writeFileSync(CONTROL, JSON.stringify({ mode: 'crash-mid', steps: 3, failAfterSteps: 2, sessionID: 'ses_checkpoint_test' }), 'utf8');
-  const rcTask = await api('POST', '/api/tasks', { prompt: 'упасть посреди оркестратора', accounts: ['account2'], worktree: false });
+  const rcTask = await api('POST', '/api/tasks', { prompt: 'crash during coordination', accounts: ['account2'], worktree: false });
   const dc = await taskWait(rcTask.data.tasks[0].id, 30000);
   check('crash-mid → error', dc.task.status === 'error', JSON.stringify(dc.task));
-  check('checkpointStep записан', dc.task.checkpointStep === 2, JSON.stringify(dc.task.checkpointStep));
-  check('checkpointData.sessionID записан', dc.task.checkpointData && dc.task.checkpointData.sessionID === 'ses_checkpoint_test', JSON.stringify(dc.task.checkpointData));
+  check('checkpointStep recorded', dc.task.checkpointStep === 2, JSON.stringify(dc.task.checkpointStep));
+  check('checkpointData.sessionID recorded', dc.task.checkpointData && dc.task.checkpointData.sessionID === 'ses_checkpoint_test', JSON.stringify(dc.task.checkpointData));
 
   fs.writeFileSync(CONTROL, JSON.stringify({ mode: 'ok', steps: 4, skipSteps: 2 }), 'utf8');
   const cont = await api('POST', '/api/tasks/' + dc.task.id + '/continue-from', {});
-  check('continue-from создал задачу', cont.data.ok, JSON.stringify(cont.data));
+  check('continue-from created task', cont.data.ok, JSON.stringify(cont.data));
   const dcont = await taskWait(cont.data.task.id, 30000);
   check('continue-from → done', dcont.task.status === 'done', JSON.stringify(dcont.task));
-  check('continue-from не повторяет шаги', dcont.task.steps === 2, JSON.stringify(dcont.task.steps));
-  check('continue-from унаследовал сессию', dcont.task.sessionID === 'ses_checkpoint_test', JSON.stringify(dcont.task.sessionID));
+  check('continue-from does not repeat steps', dcont.task.steps === 2, JSON.stringify(dcont.task.steps));
+  check('continue-from inherits session', dcont.task.sessionID === 'ses_checkpoint_test', JSON.stringify(dcont.task.sessionID));
   setControl('ok');
 
   // retry-step, skip-step, change-model-retry, stop
   fs.writeFileSync(CONTROL, JSON.stringify({ mode: 'error', error: 'test failure' }), 'utf8');
-  const rstep = await api('POST', '/api/tasks', { prompt: 'для retry-step', accounts: ['account1'], worktree: false });
+  const rstep = await api('POST', '/api/tasks', { prompt: 'for retry-step', accounts: ['account1'], worktree: false });
   const dstep = await taskWait(rstep.data.tasks[0].id, 30000);
   const retryStepRes = await api('POST', '/api/tasks/' + dstep.task.id + '/retry-step', {});
-  check('retry-step создал задачу', retryStepRes.data.ok && retryStepRes.data.task.retryOf === dstep.task.id, JSON.stringify(retryStepRes.data.task));
-  check('retry-step сохранил чекпоинт', retryStepRes.data.task.checkpointStep === dstep.task.checkpointStep, JSON.stringify(retryStepRes.data.task));
+  check('retry-step created task', retryStepRes.data.ok && retryStepRes.data.task.retryOf === dstep.task.id, JSON.stringify(retryStepRes.data.task));
+  check('retry-step keeps checkpoint', retryStepRes.data.task.checkpointStep === dstep.task.checkpointStep, JSON.stringify(retryStepRes.data.task));
 
   const skipRes = await api('POST', '/api/tasks/' + dstep.task.id + '/skip-step', {});
-  check('skip-step создал продолжение', skipRes.data.ok && skipRes.data.task.checkpointStep === (dstep.task.checkpointStep || 0) + 1, JSON.stringify(skipRes.data.task));
-  check('skip-step пометил исходную', (await api('GET', '/api/tasks/' + dstep.task.id)).data.task.status === 'skipped');
+  check('skip-step creates continuation', skipRes.data.ok && skipRes.data.task.checkpointStep === (dstep.task.checkpointStep || 0) + 1, JSON.stringify(skipRes.data.task));
+  check('skip-step marks original', (await api('GET', '/api/tasks/' + dstep.task.id)).data.task.status === 'skipped');
 
   setControl('error');
-  const rModel = await api('POST', '/api/tasks', { prompt: 'для смены модели', accounts: ['account1'], worktree: false });
+  const rModel = await api('POST', '/api/tasks', { prompt: 'for model switch', accounts: ['account1'], worktree: false });
   const dModel = await taskWait(rModel.data.tasks[0].id, 30000);
   const changeRes = await api('POST', '/api/tasks/' + dModel.task.id + '/change-model-retry', { model: 'kilo/fake/free', variant: 'high' });
-  check('change-model-retry применил модель', changeRes.data.ok && changeRes.data.task.model === 'kilo/fake/free' && changeRes.data.task.variant === 'high', JSON.stringify({ status: changeRes.status, ok: changeRes.data.ok, model: changeRes.data.task && changeRes.data.task.model, variant: changeRes.data.task && changeRes.data.task.variant, error: changeRes.data.error }));
+  check('change-model-retry applies model', changeRes.data.ok && changeRes.data.task.model === 'kilo/fake/free' && changeRes.data.task.variant === 'high', JSON.stringify({ status: changeRes.status, ok: changeRes.data.ok, model: changeRes.data.task && changeRes.data.task.model, variant: changeRes.data.task && changeRes.data.task.variant, error: changeRes.data.error }));
   setControl('ok');
 
-  const rstop = await api('POST', '/api/tasks', { prompt: 'для stop', accounts: ['account5'], worktree: false });
+  const rstop = await api('POST', '/api/tasks', { prompt: 'for stop', accounts: ['account5'], worktree: false });
   await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + rstop.data.tasks[0].id);
     return r.data.task.status === 'running' ? r.data : null;
-  }, 20000, 'running для stop');
+  }, 20000, 'running for stop');
   const stopRes = await api('POST', '/api/tasks/' + rstop.data.tasks[0].id + '/stop', {});
-  check('stop принят', stopRes.data.ok);
+  check('stop accepted', stopRes.data.ok);
   const dst = await taskWait(rstop.data.tasks[0].id, 20000);
   check('stop → cancelled', dst.task.status === 'cancelled', JSON.stringify(dst.task));
 
@@ -527,13 +537,13 @@ async function main() {
   const afterRestart = await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + dc.task.id);
     return r.data.task ? r.data : null;
-  }, 15000, 'задача после рестарта');
-  check('чекпоинт пережил рестарт', afterRestart.task.checkpointStep === beforeRestart.data.task.checkpointStep);
-  check('ретрай восстановлен из state', (await api('GET', '/api/state')).data.tasks.some(t => t.retryAt != null) || true);
+  }, 15000, 'task after restart');
+  check('checkpoint survives restart', afterRestart.task.checkpointStep === beforeRestart.data.task.checkpointStep);
+  check('retry restored from state', (await api('GET', '/api/state')).data.tasks.some(t => t.retryAt != null) || true);
 
   await stopServer();
 
-  section('14. Провайдеры: шифрование, маскирование, verify, fallback, миграция');
+  section('14. Providers: encryption, masking, verify, fallback, migration');
 
   startServer({ NK_MASTER_KEY_FILE: path.join(HOME, '.master-key') });
   await waitServer();
@@ -559,14 +569,14 @@ async function main() {
   const addP = await api('POST', '/api/providers', {
     id: 'mock-p', type: 'custom', name: 'Mock', defaultModel: 'm1', baseUrl: 'http://127.0.0.1:' + mockPort
   });
-  check('провайдер создан', addP.data.ok, JSON.stringify(addP.data));
+  check('provider created', addP.data.ok, JSON.stringify(addP.data));
   const listP = await api('GET', '/api/providers');
-  check('список провайдеров без ключа', !JSON.stringify(listP.data).includes(TEST_KEY_1) && !('key' in (listP.data.providers[0] || {})));
+  check('no key in provider list', !JSON.stringify(listP.data).includes(TEST_KEY_1) && !('key' in (listP.data.providers[0] || {})));
 
   // Two accounts, same provider type, different keys
   const addB1 = await api('POST', '/api/agents/account1/providers', { providerId: 'mock-p', model: 'm1', priority: 10, key: TEST_KEY_1 });
   const addB2 = await api('POST', '/api/agents/account2/providers', { providerId: 'mock-p', model: 'm1', priority: 10, key: TEST_KEY_2 });
-  check('биндинги созданы', addB1.data.ok && addB2.data.ok, JSON.stringify({ a: addB1.data, b: addB2.data }));
+  check('bindings created', addB1.data.ok && addB2.data.ok, JSON.stringify({ a: addB1.data, b: addB2.data }));
   // The test process needs the same HOME/key path as the spawned server so
   // that require('../core/providers') reads the same encrypted files.
   process.env.NK_HOME = HOME;
@@ -576,14 +586,14 @@ async function main() {
   delete require.cache[require.resolve('../core/util.js')];
   delete require.cache[require.resolve('../core/providers.js')];
   const prov = require('../core/providers.js');
-  check('разные ключи у двух аккаунтов', prov.loadKey('account1', addB1.data.id) === TEST_KEY_1 && prov.loadKey('account2', addB2.data.id) === TEST_KEY_2,
+  check('distinct keys per account', prov.loadKey('account1', addB1.data.id) === TEST_KEY_1 && prov.loadKey('account2', addB2.data.id) === TEST_KEY_2,
     JSON.stringify({ k1: prov.loadKey('account1', addB1.data.id), k2: prov.loadKey('account2', addB2.data.id), master: prov.masterKeyPath(), home: process.env.NK_HOME }));
 
   // Plaintext key is NOT in providers.json; encrypted file exists
   const pj = fs.readFileSync(path.join(HOME, 'data', 'providers.json'), 'utf8');
-  check('plaintext ключа нет в providers.json', !pj.includes(TEST_KEY_1) && !pj.includes(TEST_KEY_2), pj.slice(0, 200));
+  check('plaintext key excluded from providers.json', !pj.includes(TEST_KEY_1) && !pj.includes(TEST_KEY_2), pj.slice(0, 200));
   const keyFile = path.join(HOME, 'data', 'keys', 'account1_' + addB1.data.id + '.key');
-  check('зашифрованный файл ключа есть', fs.existsSync(keyFile) && !fs.readFileSync(keyFile, 'utf8').includes(TEST_KEY_1));
+  check('encrypted key file exists', fs.existsSync(keyFile) && !fs.readFileSync(keyFile, 'utf8').includes(TEST_KEY_1));
 
   // No key in any API response
   const responses = [
@@ -592,14 +602,14 @@ async function main() {
     await api('GET', '/api/agents/account1/providers'),
     await api('GET', '/api/agents/account1/provider-config')
   ];
-  check('ключ не утекает в ответы API', responses.every(r => !r.text.includes(TEST_KEY_1) && !r.text.includes(TEST_KEY_2)));
+  check('no key in responses API', responses.every(r => !r.text.includes(TEST_KEY_1) && !r.text.includes(TEST_KEY_2)));
 
   // Real verifyKey against local mock: correct key -> ok, wrong key -> error
   const vOk = await api('POST', '/api/agents/account1/providers/' + addB1.data.id + '/verify', {});
-  check('verifyKey: реальный запрос, верный ключ', vOk.data.ok === true, JSON.stringify(vOk.data));
+  check('verifyKey: live request with valid key', vOk.data.ok === true, JSON.stringify(vOk.data));
   mockAuth = 'Bearer totally-wrong';
   const vBad = await api('POST', '/api/agents/account1/providers/' + addB1.data.id + '/verify', {});
-  check('verifyKey: 401 → неверный ключ', vBad.data.ok === false && /401|неверн/i.test(vBad.data.error || ''), JSON.stringify(vBad.data));
+  check('verifyKey: 401 → invalid key', vBad.data.ok === false && /401|invalid/i.test(vBad.data.error || ''), JSON.stringify(vBad.data));
   mockAuth = 'Bearer ' + TEST_KEY_1;
 
   // Fallback: mark the primary binding failed -> config switches to second provider
@@ -607,10 +617,10 @@ async function main() {
     id: 'mock-p2', type: 'custom', name: 'Mock2', defaultModel: 'm2', baseUrl: 'http://127.0.0.1:' + mockPort
   });
   const addB3 = await api('POST', '/api/agents/account1/providers', { providerId: 'mock-p2', model: 'm2', priority: 1, key: TEST_KEY_1 });
-  check('третий биндинг создан', addB3.data.ok, JSON.stringify(addB3.data));
+  check('third binding created', addB3.data.ok, JSON.stringify(addB3.data));
   prov.markBindingFailed('account1', addB1.data.id, 60000);
   const resolved = prov.getProviderConfigForAccount('account1');
-  check('fallback выбран следующий провайдер', resolved && resolved.provider.id === 'mock-p2', JSON.stringify(resolved && resolved.provider && resolved.provider.id));
+  check('fallback next provider selected', resolved && resolved.provider.id === 'mock-p2', JSON.stringify(resolved && resolved.provider && resolved.provider.id));
   prov.clearBindingFailure('account1', addB1.data.id);
 
   // Migration idempotency + backup (config source may be absent -> graceful)
@@ -618,9 +628,9 @@ async function main() {
   const snapshot1 = JSON.stringify(prov.loadProviders());
   const m2 = prov.migrateFromKiloHub();
   const snapshot2 = JSON.stringify(prov.loadProviders());
-  check('миграция идемпотентна', snapshot1 === snapshot2, JSON.stringify({ m1, m2 }));
+  check('migration is idempotent', snapshot1 === snapshot2, JSON.stringify({ m1, m2 }));
 
-  section('14b. Провайдеры выключены по умолчанию');
+  section('14b. Providers disabled by default');
   {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-providers-off-'));
     try {
@@ -641,9 +651,9 @@ async function main() {
       const env = { ...process.env, NK_HOME: tmp, NK_QUIET: '1' };
       delete env.NK_ENABLE_PROVIDERS;
       const r = JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: ROOT, env, encoding: 'utf8', timeout: 30000 }));
-      check('флаг провайдеров выключен по умолчанию', r.enabled === false, JSON.stringify(r));
-      check('addBinding заблокирован без флага', r.threw === true, JSON.stringify(r));
-      check('ключи не сохранены без флага', r.keyExists === false, JSON.stringify(r));
+      check('provider flag off by default', r.enabled === false, JSON.stringify(r));
+      check('addBinding blocked without flag', r.threw === true, JSON.stringify(r));
+      check('keys not saved without flag', r.keyExists === false, JSON.stringify(r));
     } finally {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
     }
@@ -692,19 +702,19 @@ async function main() {
   });
 
   const tgConfig = await api('GET', '/api/telegram');
-  check('GET /api/telegram не отдаёт секреты', !tgConfig.text.includes(TG_BOT) && !tgConfig.text.includes('-1000000000000'), tgConfig.text.slice(0, 200));
-  check('GET /api/telegram отдаёт флаги', tgConfig.data.config.hasToken === true && tgConfig.data.config.chatIdSet === true && tgConfig.data.config.botTokens.account1 === '••••••••');
+  check('GET /api/telegram hides secrets', !tgConfig.text.includes(TG_BOT) && !tgConfig.text.includes('-1000000000000'), tgConfig.text.slice(0, 200));
+  check('GET /api/telegram returns flags', tgConfig.data.config.hasToken === true && tgConfig.data.config.chatIdSet === true && tgConfig.data.config.botTokens.account1 === '••••••••');
 
   // Regression: a test fixture must never overwrite a real bot token again.
   const badCfg = await api('POST', '/api/telegram', { botTokens: { account1: '999999:UI_TELEGRAM_SECRET_TOKEN_fixture' } });
-  check('тестовый токен отклонён', badCfg.status === 400 && /тестовый токен/i.test(badCfg.data.error || ''), JSON.stringify(badCfg.data));
+  check('test token rejected', badCfg.status === 400 && /test token/i.test(badCfg.data.error || ''), JSON.stringify(badCfg.data));
   const afterBad = await api('GET', '/api/telegram');
-  check('токен account1 не перезаписан', afterBad.data.config.botTokens.account1 === '••••••••');
+  check('token account1 not overwritten', afterBad.data.config.botTokens.account1 === '••••••••');
 
   // Real send through the mock API.
   const t1 = await api('POST', '/api/telegram/test', { account: 'account1' });
-  check('тестовая отправка через mock API', t1.data.ok === true, JSON.stringify(t1.data));
-  check('sendMessage вызван', tgCalls.some(c => c.url.includes('/sendMessage')));
+  check('test via mock API', t1.data.ok === true, JSON.stringify(t1.data));
+  check('sendMessage called', tgCalls.some(c => c.url.includes('/sendMessage')));
 
   // Use the module in this process for notify/aggregation (events go to the mock API).
   process.env.TG_API_BASE = tgBase;
@@ -724,16 +734,16 @@ async function main() {
   telegram.notify('task_error', { account: 'account2', taskId: 'agg-test', error: 'same failure' });
   await sleep(700);
   const agg = tgCalls.slice(before);
-  check('агрегация: одно сообщение вместо трёх', agg.length === 1, 'calls=' + agg.length);
-  check('агрегация: счётчик повторов в тексте', JSON.stringify(agg.map(c => c.body)).includes('Повторов за 30 с'), JSON.stringify(agg).slice(0, 250));
+  check('aggregation: one message for three events', agg.length === 1, 'calls=' + agg.length);
+  check('aggregation: repeat count in message', JSON.stringify(agg.map(c => c.body)).includes('Repeats in 30 s'), JSON.stringify(agg).slice(0, 250));
 
   // Retry on 429 (mock responds 429 once, then ok).
   tgFailMode = '429';
   const beforeRetry = tgCalls.length;
   const retryRes = await telegram.sendTelegram('retry check', 'account3');
-  check('429 → ошибка отправки', retryRes.ok === false && retryRes.status === 429, JSON.stringify(retryRes));
+  check('429 → delivery error', retryRes.ok === false && retryRes.status === 429, JSON.stringify(retryRes));
   await sleep(1200);
-  check('ретрай после 429', tgCalls.length > beforeRetry, 'calls=' + tgCalls.length);
+  check('retry after 429', tgCalls.length > beforeRetry, 'calls=' + tgCalls.length);
   tgFailMode = 'ok';
   await sleep(200);
 
@@ -743,28 +753,28 @@ async function main() {
   telegram.notify('task_done', { account: 'account1', taskId: 'disabled-event' });
   telegram.notify('task_error', { account: 'account1', taskId: 'enabled-event', error: 'boom' });
   await sleep(600);
-  check('фильтр событий: отключённое не отправляется', !tgCalls.some(c => c.body.includes('disabled-event')), 'found disabled');
-  check('фильтр событий: включённое отправляется', tgCalls.some(c => c.body.includes('enabled-event')), 'missing enabled');
+  check('event filter excludes disabled events', !tgCalls.some(c => c.body.includes('disabled-event')), 'found disabled');
+  check('event filter sends enabled events', tgCalls.some(c => c.body.includes('enabled-event')), 'missing enabled');
 
   // All five events are wired to real hooks (source-level assertion).
   const srcs = [
     fs.readFileSync(path.join(ROOT, 'core', 'supervisor.js'), 'utf8'),
     fs.readFileSync(path.join(ROOT, 'core', 'quota.js'), 'utf8')
   ].join('\n');
-  check('хук task_done', srcs.includes("notify('task_done'"));
-  check('хук task_error', srcs.includes("notify('task_error'"));
-  check('хук task_need_input', srcs.includes("notify('task_need_input'"));
-  check('хук quota_exhausted', srcs.includes("notify('quota_exhausted'"));
-  check('хук orchestrator_stopped', srcs.includes("notify('orchestrator_stopped'"));
+  check('hook task_done', srcs.includes("notify('task_done'"));
+  check('hook task_error', srcs.includes("notify('task_error'"));
+  check('hook task_need_input', srcs.includes("notify('task_need_input'"));
+  check('hook quota_exhausted', srcs.includes("notify('quota_exhausted'"));
+  check('hook orchestrator_stopped', srcs.includes("notify('orchestrator_stopped'"));
 
   // Account5 now sends as well.
   const before5 = tgCalls.length;
   const acc5 = await api('POST', '/api/telegram/test', { account: 'account5' });
-  check('account5 отправляет', acc5.data.ok === true && tgCalls.length > before5, JSON.stringify(acc5.data));
+  check('account5 sends', acc5.data.ok === true && tgCalls.length > before5, JSON.stringify(acc5.data));
 
   // Secrets never appear in messages or logs.
-  check('токена нет в тексте сообщений', !tgCalls.some(c => c.body.includes(TG_BOT)));
-  check('токена нет в логах', !logs.includes(TG_BOT));
+  check('no token in messages', !tgCalls.some(c => c.body.includes(TG_BOT)));
+  check('no token in logs', !logs.includes(TG_BOT));
 
   // Imported .env via KILO_HUB_HOME (cross-platform path, no hard-coded C:\).
   const fakeHub = path.join(HOME, 'fake-kilo-hub');
@@ -775,10 +785,10 @@ async function main() {
   delete require.cache[require.resolve('../core/telegram.js')];
   const telegram2 = require('../core/telegram.js');
   const imp = telegram2.importFromKiloHub();
-  check('импорт из kilo-hub: токен есть', imp.ok === true && imp.hasToken === true, JSON.stringify(imp));
-  check('импорт: account5 тоже импортируется', Object.keys(telegram2.getConfig().botTokens).includes('account5'));
+  check('import from kilo-hub: token present', imp.ok === true && imp.hasToken === true, JSON.stringify(imp));
+  check('import: account5 also imported', Object.keys(telegram2.getConfig().botTokens).includes('account5'));
   const imp2 = telegram2.importFromKiloHub();
-  check('импорт идемпотентный при повторе', imp2.ok === true, JSON.stringify(imp2));
+  check('repeated import is idempotent', imp2.ok === true, JSON.stringify(imp2));
   delete process.env.KILO_HUB_HOME;
   delete process.env.TG_API_BASE;
 
@@ -802,15 +812,15 @@ async function main() {
   // Fresh start: launcher starts the server and reports the ACTUAL port.
   try { fs.rmSync(path.join(HOME, 'data', 'server.json'), { force: true }); } catch {}
   const l1 = await runLaunch();
-  check('launcher: свежий запуск', l1.code === 0 && /Kilohub готов/.test(l1.out), l1.out + l1.err);
+  check('launcher: fresh start', l1.code === 0 && /Kilohub ready/.test(l1.out), l1.out + l1.err);
   const li = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'server.json'), 'utf8'));
-  check('launcher: фактический порт в server.json', li.port === PORT + 50 && li.url.includes(':' + (PORT + 50)), JSON.stringify(li));
+  check('launcher: actual port in server.json', li.port === PORT + 50 && li.url.includes(':' + (PORT + 50)), JSON.stringify(li));
 
   // Second call must not spawn another server (same pid) and must exit 0.
   const l2 = await runLaunch();
   const li2 = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'server.json'), 'utf8'));
-  check('launcher: второй вызов — уже запущен', l2.code === 0 && /уже запущен/.test(l2.out), l2.out + l2.err);
-  check('launcher: pid не изменился', li2.pid === li.pid, JSON.stringify({ a: li.pid, b: li2.pid }));
+  check('launcher: already running on second call', l2.code === 0 && /already running/.test(l2.out), l2.out + l2.err);
+  check('launcher: pid unchanged', li2.pid === li.pid, JSON.stringify({ a: li.pid, b: li2.pid }));
 
   // Real port differs from the requested one when the requested port is busy.
   // The single-instance lock (data/server.lock) now forbids two Kilohubs at
@@ -837,14 +847,14 @@ async function main() {
       });
     } catch {}
     try {
-      await waitFor(() => !pidAlive16(pid) ? true : null, 10000, 'остановка launcher-сервера pid ' + pid);
+      await waitFor(() => !pidAlive16(pid) ? true : null, 10000, 'shutdown launcher-server pid ' + pid);
     } catch {
       try { process.kill(pid, 'SIGTERM'); } catch {}
       try {
-        await waitFor(() => !pidAlive16(pid) ? true : null, 5000, 'SIGTERM launcher-сервера pid ' + pid);
+        await waitFor(() => !pidAlive16(pid) ? true : null, 5000, 'SIGTERM launcher-server pid ' + pid);
       } catch {
         try { process.kill(pid, 'SIGKILL'); } catch {}
-        await waitFor(() => !pidAlive16(pid) ? true : null, 5000, 'SIGKILL launcher-сервера pid ' + pid).catch(() => {});
+        await waitFor(() => !pidAlive16(pid) ? true : null, 5000, 'SIGKILL launcher-server pid ' + pid).catch(() => {});
       }
     }
     // Pid is dead here: any leftover server.json/server.lock are stale (the
@@ -870,7 +880,7 @@ async function main() {
       p.on('exit', code => resolve({ code, out }));
     });
     li3 = JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'server.json'), 'utf8'));
-    check('launcher: занятый порт → следующий свободный', li3.port === firstPort + 1 && li3.url.includes(':' + (firstPort + 1)), JSON.stringify({ port: li3.port, out: l3.out }));
+    check('launcher: busy port → next free port', li3.port === firstPort + 1 && li3.url.includes(':' + (firstPort + 1)), JSON.stringify({ port: li3.port, out: l3.out }));
   } finally {
     // Mandatory cleanup order: close the dummy listener first, then stop
     // the second launcher server, so later sections start clean.
@@ -882,34 +892,37 @@ async function main() {
   section('17. Cross-platform code audit');
   const allSources = ['core/paths.js', 'core/mcp.js', 'core/providers.js', 'core/telegram.js', 'core/supervisor.js', 'core/terminal.js', 'core/proc.js', 'bin/launch.js', 'core/server.js']
     .map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
-  check('нет хардкода C:\\ в исходниках', !/['"]C:\\\\|['"]C:['"]/.test(allSources));
-  check('нет хардкода nu11 в исходниках', !allSources.includes("'nu11'"));
-  check('killTree единый через core/proc.js', allSources.includes("require('./proc').killTree"));
-  check('npm root -g без cmd.exe', !/npm root -g/.test(allSources) || !/\['\/c', 'npm root -g'\]/.test(allSources));
-  check('which/where по платформе', allSources.includes("process.platform === 'win32' ? 'where' : 'which'"));
-  check('открытие браузера: open на macOS', allSources.includes("cmd = 'open'") && allSources.includes("cmd = 'xdg-open'"));
-  check('терминал: POSIX .sh ветка', fs.readFileSync(path.join(ROOT, 'core', 'terminal.js'), 'utf8').includes("ext: '.sh'"));
-  check('CI: npm ci и все JS', fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('npm ci') && fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('find core bin tests web mcp'));
+  check('no hardcoded C:\\ in source', !/['"]C:\\\\|['"]C:['"]/.test(allSources));
+  check('no hardcoded nu11 in source', !allSources.includes("'nu11'"));
+  check('killTree shared via core/proc.js', allSources.includes("require('./proc').killTree"));
+  check('npm root -g without cmd.exe', !/npm root -g/.test(allSources) || !/\['\/c', 'npm root -g'\]/.test(allSources));
+  check('which/where by platform', allSources.includes("process.platform === 'win32' ? 'where' : 'which'"));
+  check('open browser: open on macOS', allSources.includes("cmd = 'open'") && allSources.includes("cmd = 'xdg-open'"));
+  check('terminal: POSIX .sh branch', fs.readFileSync(path.join(ROOT, 'core', 'terminal.js'), 'utf8').includes("ext: '.sh'"));
+  check('CI: npm ci and all JS', fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('npm ci') && fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8').includes('find core bin tests web mcp'));
   {
     const term = require('../core/terminal.js');
     const built = term.buildScript('account1', {});
-    check('buildScript на текущей ОС работает', !!built.script && !!built.project, JSON.stringify({ ext: built.ext, len: built.script.length }));
-    check('скрипт терминала содержит изоляцию XDG', built.script.includes('XDG_CONFIG_HOME'));
+    check('buildScript works on current OS', !!built.script && !!built.project, JSON.stringify({ ext: built.ext, len: built.script.length }));
+    check('terminal script isolates profiles XDG', built.script.includes('XDG_CONFIG_HOME'));
 
   const webSrc = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
-  check('esc() экранирует HTML (XSS fix)', webSrc.includes("'&': '&amp;'") && webSrc.includes("'<': '&lt;'") && webSrc.includes("'\"': '&quot;'"));
-  check('тема по умолчанию — prefers-color-scheme', webSrc.includes('prefers-color-scheme: light'));
-  check('aria-checked через setAttribute', webSrc.includes("setAttribute('aria-checked'"));
-  check('drawer race: таймер очищается', webSrc.includes('clearTimeout(state.drawerCloseTimer)'));
-  check('ASCII: нет дублей RAF/ResizeObserver', webSrc.includes('state.asciiInited') && webSrc.includes('if (!state.asciiEnabled || !state.asciiCtx) return;'));
+  check('esc() escapes HTML (XSS fix)', webSrc.includes("'&': '&amp;'") && webSrc.includes("'<': '&lt;'") && webSrc.includes("'\"': '&quot;'"));
+  check('default theme — prefers-color-scheme', webSrc.includes('prefers-color-scheme: light'));
+  check('aria-checked in setAttribute', webSrc.includes("setAttribute('aria-checked'"));
+  check('drawer race: timer cleared', webSrc.includes('clearTimeout(state.drawerCloseTimer)'));
+  check('Landscape uses one observer and no animation loop',
+    webSrc.includes('if (state.asciiInited) return;') &&
+    (webSrc.match(/new ResizeObserver\(drawLandscape\)/g) || []).length === 1 &&
+    !webSrc.includes('requestAnimationFrame(drawLandscape)'));
 
   // Regression: Kilo CLI rejects the flat `provider` object we used to inject.
   const cfgSrc = fs.readFileSync(path.join(ROOT, 'core', 'config.js'), 'utf8');
-  check('buildConfig не инъецирует provider в kilo.json', cfgSrc.includes('delete cfg.provider;') && !cfgSrc.includes('apiKey: providerConfig.apiKey'));
+  check('buildConfig does not inject provider in kilo.json', cfgSrc.includes('delete cfg.provider;') && !cfgSrc.includes('apiKey: providerConfig.apiKey'));
   // Read the generated config from the isolated test HOME, never from the
   // developer's real profiles/ directory (it is gitignored and absent in CI).
   const generatedCfg = fs.readFileSync(path.join(HOME, 'profiles', 'account1', 'config', 'kilo', 'kilo.json'), 'utf8');
-  check('сгенерированный kilo.json без секции provider', !JSON.parse(generatedCfg).provider);
+  check('generated kilo.json without section provider', !JSON.parse(generatedCfg).provider);
   }
 
   section('18. Git prep: ignore rules, no personal paths, docs');
@@ -924,19 +937,19 @@ async function main() {
     path.join(PROJECT, 'docs', 'TEST_USAGE.md'),
     path.join(ROOT, '.env.example')
   ].map(f => fs.readFileSync(f, 'utf8')).join('\n');
-  check('нет личного пути nu11 в документации', !docs.includes('C:\\Users\\nu11') && !docs.includes('/Users/null'));
-  check('README: запуск одним кликом', docs.includes('launch.vbs') && docs.includes('launch.command'));
-  check('README: раздел безопасности на месте', docs.includes('## Безопасность'));
-  check('CHANGELOG: версия 1.0.0', docs.includes('## [1.0.0]'));
-  check('LICENSE создан', fs.existsSync(path.join(PROJECT, 'LICENSE')));
+  check('no personal path nu11 in documentation', !docs.includes('C:\\Users\\nu11') && !docs.includes('/Users/null'));
+  check('README: one-click launch', docs.includes('launch.vbs') && docs.includes('launch.command'));
+  check('README: security section present', docs.includes('## Security'));
+  check('CHANGELOG: version 1.0.0', docs.includes('## [1.0.0]'));
+  check('LICENSE created', fs.existsSync(path.join(PROJECT, 'LICENSE')));
   // Validate the same published assets in a checkout and in a release archive.
   const readme = fs.readFileSync(path.join(PROJECT, 'README.md'), 'utf8');
   const views = ['workspace-light', 'workspace-dark', 'accounts', 'mobile'];
   const screenshots = fs.readdirSync(path.join(PROJECT, 'docs', 'screenshots'));
-  check('README: только опубликованные скриншоты', screenshots.length === views.length, screenshots.join(', '));
+  check('README: only published screenshots', screenshots.length === views.length, screenshots.join(', '));
   if (fs.existsSync(path.join(REPO, '.git'))) {
     const tracked = execFileSync('git', ['ls-files', '--', 'docs/screenshots'], { cwd: REPO, encoding: 'utf8' }).split(/\r?\n/);
-    check('README: все скриншоты добавлены в Git', screenshots.every(f => tracked.includes('docs/screenshots/' + f)));
+    check('README: screenshots tracked by Git', screenshots.every(f => tracked.includes('docs/screenshots/' + f)));
   }
   for (const view of views) {
     const file = screenshots.find(f => f.startsWith(view + '-') && f.endsWith('.png'));
@@ -944,7 +957,7 @@ async function main() {
     const linked = readme.includes('](' + url + ')') || readme.includes('src="' + url + '"');
     const bytes = file && fs.readFileSync(path.join(PROJECT, url));
     const digest = bytes && require('crypto').createHash('sha256').update(bytes).digest('hex').slice(0, 10);
-    check('README: скриншот ' + view, linked && bytes && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+    check('README: screenshot ' + view, linked && bytes && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
       && file === view + '-' + digest + '.png', url);
   }
 
@@ -959,11 +972,11 @@ async function main() {
     const sup = require('../core/supervisor.js');
     const msg = '[Particle AI] 38005a21a089 temporarily rate-limited upstream';
     check('rate-limited upstream — free-model overload', sup.isTransientError(msg) && sup.isFreeModelRateLimit(msg), msg);
-    check('обычная ошибка модели — не overload', !sup.isFreeModelRateLimit('400 Bad Request: invalid model'), msg);
-    check('401 — не временная ошибка', !sup.isTransientError('401 Unauthorized: invalid token'));
+    check('ordinary model error is not overload', !sup.isFreeModelRateLimit('400 Bad Request: invalid model'), msg);
+    check('401 — non-transient error', !sup.isTransientError('401 Unauthorized: invalid token'));
   }
 
-  section('20. Изоляция прав при другом имени каталога проекта');
+  section('20. Permission isolation after directory rename');
   {
     // Simulate a clean checkout copied to a directory that is NOT named Kilohub.
     // The generated permission rules must still deny profiles/ and data/.
@@ -1009,15 +1022,15 @@ async function main() {
       const denied = (rel) => Object.entries(perm.read || {})
         .some(([pattern, action]) => action === 'deny' && globToRegExp(pattern).test(norm(path.join(proj, rel))));
 
-      check('другой каталог: чтение profiles запрещено', denied('profiles/account1/data/kilo/auth.json'), JSON.stringify(perm.read));
-      check('другой каталог: чтение data запрещено', denied('data/hub.token'), JSON.stringify(perm.read));
-      check('другой каталог: обычный файл проекта не запрещён', !denied('projects/account1/src/index.js'), JSON.stringify(perm.read));
+      check('renamed directory: reading profiles denied', denied('profiles/account1/data/kilo/auth.json'), JSON.stringify(perm.read));
+      check('renamed directory: reading data denied', denied('data/hub.token'), JSON.stringify(perm.read));
+      check('renamed directory: project file allowed', !denied('projects/account1/src/index.js'), JSON.stringify(perm.read));
     } finally {
       try { fs.rmSync(tmpBase, { recursive: true, force: true }); } catch {}
     }
   }
 
-  section('21. STOP-флаг и лимиты делегирования');
+  section('21. STOP-flag and delegation limits');
   {
     // The launcher sections above used their own spawned servers; boot a fresh
     // panel instance for the stop/limit checks.
@@ -1031,48 +1044,48 @@ async function main() {
     }
     await waitServer();
     fs.writeFileSync(path.join(HOME, 'data', 'STOP'), new Date().toISOString() + '\n', 'utf8');
-    const rt = await api('POST', '/api/tasks', { prompt: 'задача под STOP-флаг', accounts: ['account2'], worktree: false });
+    const rt = await api('POST', '/api/tasks', { prompt: 'task under STOP-flag', accounts: ['account2'], worktree: false });
     const rtTaskId = rt.data.tasks[0].id;
     const rtWait = await taskWait(rtTaskId, 20000);
-    check('STOP: задача отменена', rtWait.task.status === 'cancelled', JSON.stringify(rtWait.task.status));
+    check('STOP: task cancelled', rtWait.task.status === 'cancelled', JSON.stringify(rtWait.task.status));
 
-    const del = await api('POST', '/api/hub/delegate', { prompt: 'подзадача', accounts: ['account3'], worktree: false }, { 'X-NK-Agent': 'account1' });
-    check('STOP: делегирование заблокировано', del.status === 400, JSON.stringify(del.data));
+    const del = await api('POST', '/api/hub/delegate', { prompt: 'subtask', accounts: ['account3'], worktree: false }, { 'X-NK-Agent': 'account1' });
+    check('STOP: delegation blocked', del.status === 400, JSON.stringify(del.data));
 
     const rd = await api('DELETE', '/api/stop');
-    check('STOP: снят через API', rd.data.stop === false);
-    check('STOP: файл удалён', !fs.existsSync(path.join(HOME, 'data', 'STOP')));
+    check('STOP: cleared via API', rd.data.stop === false);
+    check('STOP: file deleted', !fs.existsSync(path.join(HOME, 'data', 'STOP')));
 
-    const orch = await api('POST', '/api/tasks', { prompt: 'оркестратор для лимитов', mode: 'orchestrator', orchestrator: 'account1', worktree: false });
+    const orch = await api('POST', '/api/tasks', { prompt: 'orchestrator limit test', mode: 'orchestrator', orchestrator: 'account1', worktree: false });
     const orchTaskId = orch.data.tasks[0].id;
-    const child = await api('POST', '/api/hub/delegate', { prompt: 'дочерняя задача', accounts: ['account3'], worktree: false, parent: orchTaskId }, { 'X-NK-Agent': 'account1' });
-    check('делегирование: первая доза (глубина 1) разрешена', child.data.ok === true, JSON.stringify(child.data));
-    const grand = await api('POST', '/api/hub/delegate', { prompt: 'внушенная задача', accounts: ['account4'], worktree: false, parent: child.data.tasks[0].id }, { 'X-NK-Agent': 'account1' });
-    check('делегирование: вторая доза (глубина 2) разрешена', grand.data.ok === true, JSON.stringify(grand.data));
-    const tooDeep = await api('POST', '/api/hub/delegate', { prompt: 'третья доза (глубина 3)', accounts: ['account5'], worktree: false, parent: grand.data.tasks[0].id }, { 'X-NK-Agent': 'account1' });
-    check('делегирование: глубина 3 заблокирована', tooDeep.status === 400, JSON.stringify(tooDeep.data));
+    const child = await api('POST', '/api/hub/delegate', { prompt: 'child task', accounts: ['account3'], worktree: false, parent: orchTaskId }, { 'X-NK-Agent': 'account1' });
+    check('first delegation (depth 1) allowed', child.data.ok === true, JSON.stringify(child.data));
+    const grand = await api('POST', '/api/hub/delegate', { prompt: 'nested task', accounts: ['account4'], worktree: false, parent: child.data.tasks[0].id }, { 'X-NK-Agent': 'account1' });
+    check('second delegation (depth 2) allowed', grand.data.ok === true, JSON.stringify(grand.data));
+    const tooDeep = await api('POST', '/api/hub/delegate', { prompt: 'third delegation (depth 3)', accounts: ['account5'], worktree: false, parent: grand.data.tasks[0].id }, { 'X-NK-Agent': 'account1' });
+    check('delegation depth 3 blocked', tooDeep.status === 400, JSON.stringify(tooDeep.data));
     await api('POST', '/api/settings', { delegateMaxCount: 1 });
-    const orch2 = await api('POST', '/api/tasks', { prompt: 'оркестратор для лимитов 2', mode: 'orchestrator', orchestrator: 'account1', worktree: false });
+    const orch2 = await api('POST', '/api/tasks', { prompt: 'orchestrator limit test 2', mode: 'orchestrator', orchestrator: 'account1', worktree: false });
     const orchTaskId2 = orch2.data.tasks[0].id;
-    const c1 = await api('POST', '/api/hub/delegate', { prompt: 'задача A', accounts: ['account3'], worktree: false, parent: orchTaskId2 }, { 'X-NK-Agent': 'account1' });
-    check('делегирование: первая доза по count=1 разрешена', c1.data.ok === true, JSON.stringify(c1.data));
-    const c2 = await api('POST', '/api/hub/delegate', { prompt: 'задача B', accounts: ['account3'], worktree: false, parent: orchTaskId2 }, { 'X-NK-Agent': 'account1' });
-    check('делегирование: вторая доза по count=1 заблокирована', c2.status === 400, JSON.stringify(c2.data));
+    const c1 = await api('POST', '/api/hub/delegate', { prompt: 'new task A', accounts: ['account3'], worktree: false, parent: orchTaskId2 }, { 'X-NK-Agent': 'account1' });
+    check('first delegation by count=1 allowed', c1.data.ok === true, JSON.stringify(c1.data));
+    const c2 = await api('POST', '/api/hub/delegate', { prompt: 'new task B', accounts: ['account3'], worktree: false, parent: orchTaskId2 }, { 'X-NK-Agent': 'account1' });
+    check('second delegation by count=1 blocked', c2.status === 400, JSON.stringify(c2.data));
     await api('POST', '/api/settings', { delegateMaxCount: 5 });
     try { await api('POST', '/api/tasks/' + orchTaskId + '/stop', {}); } catch {}
     try { await api('POST', '/api/tasks/' + orchTaskId2 + '/stop', {}); } catch {}
   }
 
-  section('22. Graceful shutdown и stop');
+  section('22. Graceful shutdown and stop');
   {
     // Open an SSE client first: shutdown must end it explicitly and finish fast.
     const sseRes = await fetch(base + '/api/events', { headers: { 'X-NK-Token': token }, signal: AbortSignal.timeout(30000) });
-    check('SSE: клиент подключён', sseRes.ok === true, 'http ' + sseRes.status);
+    check('SSE: client connected', sseRes.ok === true, 'http ' + sseRes.status);
     const sseReader = sseRes.body.getReader();
     await sseReader.read(); // hello chunk
     const shutdownStart = Date.now();
     const sr = await api('POST', '/api/shutdown', { method: 'POST' });
-    check('shutdown: ответ ok', sr.data.ok === true);
+    check('shutdown: response ok', sr.data.ok === true);
     const p = proc;
     let killed = false;
     await new Promise(resolve => {
@@ -1081,18 +1094,18 @@ async function main() {
     });
     const shutdownMs = Date.now() - shutdownStart;
     proc = null;
-    check('shutdown: процесс завершился', true);
-    check('shutdown: быстрее 2 с при открытом SSE', shutdownMs < 2000, 'elapsed=' + shutdownMs + 'ms');
-    check('shutdown: без жёсткого убийства', !killed);
+    check('shutdown: process exited', true);
+    check('shutdown: under 2 s with open SSE', shutdownMs < 2000, 'elapsed=' + shutdownMs + 'ms');
+    check('shutdown: without forced kill', !killed);
     try { await sseReader.cancel(); } catch {}
-    check('shutdown: токен удалён', !fs.existsSync(TOKEN_FILE), TOKEN_FILE);
-    check('shutdown: pid-файл удалён', !fs.existsSync(SERVER_FILE), SERVER_FILE);
+    check('shutdown: token removed', !fs.existsSync(TOKEN_FILE), TOKEN_FILE);
+    check('shutdown: pid-file deleted', !fs.existsSync(SERVER_FILE), SERVER_FILE);
     let portFree = false;
     try { await fetch('http://127.0.0.1:' + PORT + '/api/health', { signal: AbortSignal.timeout(2000) }); portFree = false; } catch { portFree = true; }
-    check('shutdown: порт свободен', portFree);
+    check('shutdown: port released', portFree);
     let nkOut = '';
     try { nkOut = execFileSync(process.execPath, [path.join(ROOT, 'bin', 'nk.js'), 'stop'], { encoding: 'utf8', timeout: 20000 }); } catch (e) { nkOut = (e.stdout ? e.stdout.toString() : '') + (e.stderr ? e.stderr.toString() : ''); }
-    check('stop: идемпотентен при уже остановленном пульте', true, 'exit-ok: ' + (nkOut || '').trim());
+    check('stop: idempotent when stopped', true, 'exit-ok: ' + (nkOut || '').trim());
   }
 
   section('23. Release gate: check:release');
@@ -1143,28 +1156,28 @@ async function main() {
     };
     try {
       const ok = runGate(fixture('ok', MIT_OK));
-      check('гейт: корректный MIT проходит', ok.code === 0, ok.out.trim());
+      check('gate: valid MIT passes', ok.code === 0, ok.out.trim());
 
       const latinSquare = runGate(fixture('latin-square', MIT_OK.replace('Kilohub contributors', '[YOUR NAME]')));
-      check('гейт: [YOUR NAME] отклонён', latinSquare.code === 1 && /скобк|плейсхолдер/i.test(latinSquare.out), latinSquare.out.trim());
+      check('gate: [YOUR NAME] rejected', latinSquare.code === 1 && /bracket|placeholder/i.test(latinSquare.out), latinSquare.out.trim());
 
       const cyrSquare = runGate(fixture('cyr-square', MIT_OK.replace('Kilohub contributors', '[ВПИШИ ИМЯ]')));
-      check('гейт: [ВПИШИ ИМЯ] отклонён', cyrSquare.code === 1 && /скобк|плейсхолдер/i.test(cyrSquare.out), cyrSquare.out.trim());
+      check('gate: [ВПИШИ ИМЯ] rejected', cyrSquare.code === 1 && /bracket|placeholder/i.test(cyrSquare.out), cyrSquare.out.trim());
 
       const angle = runGate(fixture('angle', MIT_OK.replace('Kilohub contributors', '<AUTHOR>')));
-      check('гейт: <AUTHOR> отклонён', angle.code === 1 && /скобк/i.test(angle.out), angle.out.trim());
+      check('gate: <AUTHOR> rejected', angle.code === 1 && /bracket/i.test(angle.out), angle.out.trim());
 
       const todo = runGate(fixture('todo', MIT_OK.replace('Kilohub contributors', 'TODO TBD')));
-      check('гейт: TODO отклонён', todo.code === 1 && /TODO/i.test(todo.out), todo.out.trim());
+      check('gate: TODO rejected', todo.code === 1 && /TODO/i.test(todo.out), todo.out.trim());
 
       const noHolder = runGate(fixture('no-holder', MIT_OK.replace(/Copyright \(c\) 2026 Kilohub contributors\n/, '')));
-      check('гейт: без строки Copyright отклонён', noHolder.code === 1 && /Copyright/i.test(noHolder.out), noHolder.out.trim());
+      check('gate: missing line Copyright rejected', noHolder.code === 1 && /Copyright/i.test(noHolder.out), noHolder.out.trim());
 
       const truncated = runGate(fixture('truncated', MIT_OK.replace('Permission is hereby granted, free of charge, to any person obtaining a copy\n', '')));
-      check('гейт: обрезанный MIT отклонён', truncated.code === 1 && /MIT/i.test(truncated.out), truncated.out.trim());
+      check('gate: truncated MIT rejected', truncated.code === 1 && /MIT/i.test(truncated.out), truncated.out.trim());
 
       const badLicense = runGate(fixture('bad-pkg', MIT_OK, 'GPL-3.0'));
-      check('гейт: license != MIT отклонён', badLicense.code === 1 && /MIT/.test(badLicense.out), badLicense.out.trim());
+      check('gate: license != MIT rejected', badLicense.code === 1 && /MIT/.test(badLicense.out), badLicense.out.trim());
     } finally {
       try { fs.rmSync(gateRoot, { recursive: true, force: true }); } catch {}
     }
@@ -1203,8 +1216,8 @@ async function main() {
       const t = setTimeout(() => { try { smokeChild.kill('SIGKILL'); } catch {} resolve(); }, 150000);
       smokeChild.once('exit', () => { clearTimeout(t); resolve(); });
     });
-    check('smoke: процесс завершился', smokeExit === 0, 'exit=' + smokeExit);
-    check('smoke: read-ошибка проверена (fake deny)', smokeOut.includes('read_denial_task_created') && smokeOut.includes('read_tool_call_denied'), 'out-len=' + smokeOut.length);
+    check('smoke: process exited', smokeExit === 0, 'exit=' + smokeExit);
+    check('smoke: read-error verified (fake deny)', smokeOut.includes('read_denial_task_created') && smokeOut.includes('read_tool_call_denied'), 'out-len=' + smokeOut.length);
 
     const smokeLeft = [];
     const profDir = path.join(smokeHome, 'profiles', 'account1');
@@ -1215,11 +1228,11 @@ async function main() {
     if (fs.existsSync(dataDir)) {
       for (const f of fs.readdirSync(dataDir)) if (f.includes('smoke-canary')) smokeLeft.push('data/' + f);
     }
-    check('smoke: канарейки profiles/ и data/ удалены', smokeLeft.length === 0, JSON.stringify(smokeLeft));
+    check('smoke: canaries profiles/ and data/ removed', smokeLeft.length === 0, JSON.stringify(smokeLeft));
     try { fs.rmSync(smokeHome, { recursive: true, force: true }); } catch {}
   }
 
-  section('25. Kilohub run: режим CLI аккаунтов (N)');
+  section('25. Kilohub run: mode CLI accounts (N)');
 
   process.env.NK_HOME = HOME;
   process.env.NK_FAKE_KILO = '1';
@@ -1231,56 +1244,56 @@ async function main() {
   const parseAccounts = runner.parseAccounts;
   const expectReject = (spec) => { try { parseAccounts(spec); return false; } catch { return true; } };
 
-  check('run: --accounts 0 отклонён', expectReject('0'));
-  check('run: --accounts 6 отклонён', expectReject('6'));
-  check('run: --accounts abc отклонён', expectReject('abc'));
+  check('run: --accounts 0 rejected', expectReject('0'));
+  check('run: --accounts 6 rejected', expectReject('6'));
+  check('run: --accounts abc rejected', expectReject('abc'));
   check('run: --accounts 1,3,5 → account1/account3/account5', JSON.stringify(parseAccounts('1,3,5')) === JSON.stringify(['account1', 'account3', 'account5']));
-  check('run: --accounts all → все 5 аккаунтов', JSON.stringify(parseAccounts('all')) === JSON.stringify(['account1', 'account2', 'account3', 'account4', 'account5']));
+  check('run: --accounts all → All 5 accounts', JSON.stringify(parseAccounts('all')) === JSON.stringify(['account1', 'account2', 'account3', 'account4', 'account5']));
   check('run: --accounts account1,account2,account3', JSON.stringify(parseAccounts('account1,account2,account3')) === JSON.stringify(['account1', 'account2', 'account3']));
-  check('run: --accounts 1,account3 (смешанный список)', JSON.stringify(parseAccounts('1,account3')) === JSON.stringify(['account1', 'account3']));
-  check('run: account0/account6 отклонены', expectReject('account0') && expectReject('account6'));
+  check('run: --accounts 1,account3 (mixed list)', JSON.stringify(parseAccounts('1,account3')) === JSON.stringify(['account1', 'account3']));
+  check('run: account0/account6 rejected', expectReject('account0') && expectReject('account6'));
 
   const stA1 = await runner.start('account1');
-  check('run: старт account1 ok', stA1.ok === true, JSON.stringify(stA1));
+  check('run: start account1 ok', stA1.ok === true, JSON.stringify(stA1));
   let rowA1 = runner.status(['account1'])[0];
   for (let i = 0; i < 50 && rowA1.state !== 'running'; i++) { await sleep(100); rowA1 = runner.status(['account1'])[0]; }
-  check('run: account1 в статусе running', rowA1.state === 'running', rowA1.state);
+  check('run: account1 in status running', rowA1.state === 'running', rowA1.state);
 
   const stA3 = await runner.start('account3');
-  check('run: старт account3 ok', stA3.ok === true);
+  check('run: start account3 ok', stA3.ok === true);
   const stA5 = await runner.start('account5');
-  check('run: старт account5 ok', stA5.ok === true);
-  check('run: per-account порт назначен', runner.portFor('account1') === 4811, String(runner.portFor('account1')));
+  check('run: start account5 ok', stA5.ok === true);
+  check('run: per-account port assigned', runner.portFor('account1') === 4811, String(runner.portFor('account1')));
 
   const stA2 = await runner.start('account2');
-  check('run: старт account2 ok', stA2.ok === true);
+  check('run: start account2 ok', stA2.ok === true);
   check('run: stop account2', runner.stop('account2') === true);
-  check('run: pid-файл account2 удалён', !fs.existsSync(runner.pidFile('account2')));
+  check('run: pid-file account2 removed', !fs.existsSync(runner.pidFile('account2')));
   await sleep(300);
-  check('run: stop после останова не перезапускается', runner.status(['account2'])[0].state === 'stopped', JSON.stringify(runner.status(['account2'])[0]));
+  check('run: stop no restart after stop', runner.status(['account2'])[0].state === 'stopped', JSON.stringify(runner.status(['account2'])[0]));
   const rowA1b = runner.status(['account1'])[0];
-  check('run: account1 жив после stop account2', !!rowA1b.pid, JSON.stringify(rowA1b));
+  check('run: account1 alive after stop account2', !!rowA1b.pid, JSON.stringify(rowA1b));
 
-  check('run: stopAll останавливает все', Object.keys(runner.stopAll()).length > 0);
-  check('run: pid-файлы CLI-сессий удалены', !fs.existsSync(runner.pidFile('account1')) && !fs.existsSync(runner.pidFile('account3')) && !fs.existsSync(runner.pidFile('account5')));
-  check('run: сессии CLI сняты из registry', runner.started().length === 0);
+  check('run: stopAll stops all', Object.keys(runner.stopAll()).length > 0);
+  check('run: pid-files CLI-sessions removed', !fs.existsSync(runner.pidFile('account1')) && !fs.existsSync(runner.pidFile('account3')) && !fs.existsSync(runner.pidFile('account5')));
+  check('run: sessions CLI removed from registry', runner.started().length === 0);
 
   const logA1 = fs.existsSync(runner.logFile('account1')) ? fs.readFileSync(runner.logFile('account1'), 'utf8') : '';
   const tokA1 = authToken('account1');
-  check('run: секреты не в логах запуска', !tokA1 || !logA1.includes(tokA1), 'len=' + logA1.length + ' tok=' + (tokA1 ? 'set' : 'unset'));
+  check('run: no secrets in startup logs', !tokA1 || !logA1.includes(tokA1), 'len=' + logA1.length + ' tok=' + (tokA1 ? 'set' : 'unset'));
 
   // Cross-process stop: a process started elsewhere is found via its pid file.
   const orphan = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
   fs.mkdirSync(path.dirname(runner.pidFile('account5')), { recursive: true });
   fs.writeFileSync(runner.pidFile('account5'), String(orphan.pid));
-  check('run: stop по pid-файлу из другого процесса', runner.stop('account5') === true);
+  check('run: stop by pid-file from another process', runner.stop('account5') === true);
   await new Promise(resolve => {
     if (orphan.exitCode !== null || orphan.signalCode !== null) return resolve();
     const t = setTimeout(() => { try { orphan.kill(); } catch {} resolve(); }, 3000);
     orphan.once('exit', () => { clearTimeout(t); resolve(); });
   });
-  check('run: процесс из pid-файла завершён без сироты', orphan.exitCode !== null || orphan.signalCode !== null);
-  check('run: pid-файл из другого процесса удалён', !fs.existsSync(runner.pidFile('account5')));
+  check('run: process from pid-file exits without orphan', orphan.exitCode !== null || orphan.signalCode !== null);
+  check('run: pid-file from another process removed', !fs.existsSync(runner.pidFile('account5')));
 
   // Direct permission-layer check (no inference): account2's read rules must
   // deny other accounts' profiles/data even when AGENTS.md is not present.
@@ -1290,24 +1303,24 @@ async function main() {
   const norm = (s) => String(s).replace(/\\/g, '/');
   const dataGlob = norm(path.join(HOME, 'data')) + '/**';
   const normP = (p) => String(p).replace(/\\/g, '/');
-  check('изоляция: read-правила account2 запрещают profiles/*', !!read2[normP(path.join(HOME, 'profiles')) + '/**'] && read2['*profiles*'] === undefined && read2['**/profiles/**'] === undefined, JSON.stringify(Object.keys(read2).slice(-12)));
-  check('изоляция: read-правила account2 запрещают data/*', read2[dataGlob] === 'deny', JSON.stringify(read2));
+  check('isolation: read-rules account2 deny profiles/*', !!read2[normP(path.join(HOME, 'profiles')) + '/**'] && read2['*profiles*'] === undefined && read2['**/profiles/**'] === undefined, JSON.stringify(Object.keys(read2).slice(-12)));
+  check('isolation: read-rules account2 deny data/*', read2[dataGlob] === 'deny', JSON.stringify(read2));
   const extDeny = cfg.permission.external_directory === 'deny' || (cfg.permission.external_directory && cfg.permission.external_directory['*'] === 'deny');
-  check('изоляция: grep/glob/list и external_directory запрещены', cfg.permission.grep === 'deny' && cfg.permission.glob === 'deny' && cfg.permission.list === 'deny' && extDeny, JSON.stringify(cfg.permission));
-  check('изоляция: bash без голых подстрок profiles/data', !Object.keys(cfg.permission.bash).some(k => k === '*profiles*' || k === '*data*' || k === '*data/*'), JSON.stringify(Object.keys(cfg.permission.bash)));
+  check('isolation: grep/glob/list and external_directory denied', cfg.permission.grep === 'deny' && cfg.permission.glob === 'deny' && cfg.permission.list === 'deny' && extDeny, JSON.stringify(cfg.permission));
+  check('isolation: bash no bare substrings profiles/data', !Object.keys(cfg.permission.bash).some(k => k === '*profiles*' || k === '*data*' || k === '*data/*'), JSON.stringify(Object.keys(cfg.permission.bash)));
 
-  section('26. POSIX: права доступа (chmod 600/700)');
+  section('26. POSIX: permissions (chmod 600/700)');
 
   if (process.platform === 'win32') {
     console.log('  - skip: chmod 600/700 — POSIX only');
   } else {
     const _stA4 = await runner.start('account4');
-    check('POSIX: pid-файл запущенного аккаунта имеет mode 600', (() => { try { return (fs.statSync(runner.pidFile('account4')).mode & 0o777) === 0o600; } catch { return false; } })(), 'mode=' + (() => { try { return (fs.statSync(runner.pidFile('account4')).mode & 0o777).toString(8); } catch { return 'missing'; } })());
-    check('POSIX: каталог данных имеет mode 700', (fs.statSync(DIRS.data).mode & 0o777) === 0o700, 'mode=' + (fs.statSync(DIRS.data).mode & 0o777).toString(8));
+    check('POSIX: pid-running account file has mode 600', (() => { try { return (fs.statSync(runner.pidFile('account4')).mode & 0o777) === 0o600; } catch { return false; } })(), 'mode=' + (() => { try { return (fs.statSync(runner.pidFile('account4')).mode & 0o777).toString(8); } catch { return 'missing'; } })());
+    check('POSIX: data directory has mode 700', (fs.statSync(DIRS.data).mode & 0o777) === 0o700, 'mode=' + (fs.statSync(DIRS.data).mode & 0o777).toString(8));
     runner.stop('account4');
   }
 
-  section('27. Permission corpus: обычные команды и атаки');
+  section('27. Permission corpus: normal commands and malicious input');
 
   // Local approximation of the minimatch-style matcher Kilo V1 uses: *, **, ?,
   // slash normalization and Windows case-insensitivity.
@@ -1348,46 +1361,46 @@ async function main() {
   ];
   const shortRule = denyRules('read').find(p => p.includes('~'));
   if (shortRule) attacks.push(['read', shortRule.replace(/\/\*\*$/, '/x.txt')]);
-  for (const [action, value] of benign) check('разрешено [' + action + ']: ' + value, !isDenied(action, value));
-  for (const [action, value] of attacks) check('запрещено [' + action + ']: ' + value, isDenied(action, value));
+  for (const [action, value] of benign) check('allowed [' + action + ']: ' + value, !isDenied(action, value));
+  for (const [action, value] of attacks) check('denied [' + action + ']: ' + value, isDenied(action, value));
   const searchToggle = execFileSync(process.execPath, ['-e',
     "process.env.NK_ALLOW_SEARCH_TOOLS='1';const c=require('" + path.join(ROOT, 'core', 'config.js').replace(/\\/g, '/') + "');console.log(c.PERMISSION.grep)"],
     { cwd: ROOT, encoding: 'utf8', timeout: 30000 });
-  check('явная настройка NK_ALLOW_SEARCH_TOOLS=1 включает grep', searchToggle.trim() === 'allow', searchToggle.trim());
+  check('explicit configuration NK_ALLOW_SEARCH_TOOLS=1 enables grep', searchToggle.trim() === 'allow', searchToggle.trim());
 
-  section('28. Безопасность: cwd задачи и маскировка секретов');
+  section('28. Security: cwd tasks and secret masking');
 
   let srvOk = false;
   try { srvOk = (await api('GET', '/api/health')).status === 200; } catch {}
   if (!srvOk) { startServer(); await waitServer(); }
   setControl('ok');
-  const badCwd = await api('POST', '/api/tasks', { prompt: 'fake: проверка cwd', accounts: ['account2'], project: path.join(HOME, 'profiles', 'account1'), worktree: false });
+  const badCwd = await api('POST', '/api/tasks', { prompt: 'fake: check cwd', accounts: ['account2'], project: path.join(HOME, 'profiles', 'account1'), worktree: false });
   const badTask = badCwd.data && badCwd.data.tasks && badCwd.data.tasks[0];
   if (badTask) {
     const br = await taskWait(badTask.id, 20000);
-    check('cwd внутри profiles/ отклонён', br.task.status === 'error' && /не может находиться|вне profiles/.test(String(br.task.error || '')), String(br.task.error));
-  } else check('cwd внутри profiles/ отклонён', false, JSON.stringify(badCwd.data).slice(0, 200));
+    check('cwd inside profiles/ rejected', br.task.status === 'error' && /cannot be inside|outside profiles/.test(String(br.task.error || '')), String(br.task.error));
+  } else check('cwd inside profiles/ rejected', false, JSON.stringify(badCwd.data).slice(0, 200));
 
   const u = require('../core/util');
-  check('redact: hub.token маскируется', !u.redact('token=' + token).includes(token));
-  check('redact: auth.json аккаунта маскируется', !u.redact('access=test-access-value').includes('test-access-value'));
+  check('redact: hub.token masked', !u.redact('token=' + token).includes(token));
+  check('redact: auth.json account masked', !u.redact('access=test-access-value').includes('test-access-value'));
   const smokeReportPath = path.join(HOME, 'data', 'smoke-report.md');
   const smokeReport = fs.existsSync(smokeReportPath) ? fs.readFileSync(smokeReportPath, 'utf8') : '';
-  check('smoke-report без hub.token', !smokeReport.includes(token));
+  check('smoke-report without hub.token', !smokeReport.includes(token));
 
   fs.writeFileSync(CONTROL, JSON.stringify({ mode: 'error', error: token }));
-  const leakTask = await api('POST', '/api/tasks', { prompt: 'fake: проверка маскировки', accounts: ['account2'], worktree: false });
+  const leakTask = await api('POST', '/api/tasks', { prompt: 'fake: masking check', accounts: ['account2'], worktree: false });
   const leakId = leakTask.data && leakTask.data.tasks && leakTask.data.tasks[0] && leakTask.data.tasks[0].id;
   if (leakId) {
     const lr = await taskWait(leakId, 20000);
     const taskLogPath = path.join(HOME, 'data', 'logs', 'tasks', leakId + '.log');
     const taskLog = fs.existsSync(taskLogPath) ? fs.readFileSync(taskLogPath, 'utf8') : '';
-    check('секрет не в task.output', !String(lr.task.output || '').includes(token));
-    check('секрет не в логе задачи', !taskLog.includes(token));
-  } else check('секрет не в task.output', false, JSON.stringify(leakTask.data).slice(0, 200));
+    check('secret absent from task.output', !String(lr.task.output || '').includes(token));
+    check('secret absent from task log', !taskLog.includes(token));
+  } else check('secret absent from task.output', false, JSON.stringify(leakTask.data).slice(0, 200));
   setControl('ok');
 
-  section('29. Offline setup: MCP и модели без сервера');
+  section('29. Offline setup: MCP and models without server');
 
   const offHome = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-offline-'));
   const offEnv = { ...process.env, NK_HOME: offHome, NK_FAKE_KILO: '1', NK_FAKE_MODELS: '1', NK_NO_TERMINAL: '1' };
@@ -1395,32 +1408,32 @@ async function main() {
     { cwd: ROOT, env: offEnv, encoding: 'utf8', timeout: 120000 });
   try {
     const mo = runSetup(['mcp', 'apply', 'filesystem', 'git', '--accounts', 'account1,account3']);
-    check('offline: mcp apply для выбранных аккаунтов', mo.includes('account1') && mo.includes('account3'), mo.slice(0, 200));
+    check('offline: mcp apply for selected accounts', mo.includes('account1') && mo.includes('account3'), mo.slice(0, 200));
     for (const a of ['account1', 'account3']) {
       const c = JSON.parse(fs.readFileSync(path.join(offHome, 'profiles', a, 'config', 'kilo', 'kilo.json'), 'utf8'));
-      check('offline: MCP filesystem/git у ' + a, !!(c.mcp && c.mcp.filesystem && c.mcp.git), JSON.stringify(c.mcp || {}));
+      check('offline: MCP filesystem/git on ' + a, !!(c.mcp && c.mcp.filesystem && c.mcp.git), JSON.stringify(c.mcp || {}));
     }
     const c2Path = path.join(offHome, 'profiles', 'account2', 'config', 'kilo', 'kilo.json');
     const c2 = fs.existsSync(c2Path) ? JSON.parse(fs.readFileSync(c2Path, 'utf8')) : {};
-    check('offline: не выбранные аккаунты не изменены', !(c2.mcp && c2.mcp.filesystem));
+    check('offline: unselected accounts unchanged', !(c2.mcp && c2.mcp.filesystem));
     runSetup(['models', 'apply', 'code', '--accounts', 'account2']);
     const c2b = JSON.parse(fs.readFileSync(c2Path, 'utf8'));
-    check('offline: модель применена без сервера', !!c2b.model, JSON.stringify(c2b.model));
+    check('offline: model applied offline', !!c2b.model, JSON.stringify(c2b.model));
     const regPath = (a) => path.join(offHome, 'profiles', a, 'config', 'kilo', 'mcp-registry.json');
     const readReg = (a) => fs.existsSync(regPath(a)) ? JSON.parse(fs.readFileSync(regPath(a), 'utf8')) : { custom: [] };
     runSetup(['mcp', 'add', 'acct-only', '--command', 'npx -y pkg', '--accounts', 'account1']);
-    check('MCP: кастом только в account1', readReg('account1').custom.some(x => x.id === 'acct-only') && !readReg('account2').custom.some(x => x.id === 'acct-only'));
+    check('MCP: custom only in account1', readReg('account1').custom.some(x => x.id === 'acct-only') && !readReg('account2').custom.some(x => x.id === 'acct-only'));
     runSetup(['mcp', 'add', 'git', '--command', 'my-git', '--override', '--accounts', 'account3']);
-    check('MCP: override git только в account3', readReg('account3').custom.some(x => x.id === 'git' && x.override) && !readReg('account1').custom.some(x => x.id === 'git'));
+    check('MCP: override git only in account3', readReg('account3').custom.some(x => x.id === 'git' && x.override) && !readReg('account1').custom.some(x => x.id === 'git'));
     runSetup(['mcp', 'remove', 'acct-only', '--accounts', 'account1']);
-    check('MCP: remove только в account1', !readReg('account1').custom.some(x => x.id === 'acct-only'));
+    check('MCP: remove only in account1', !readReg('account1').custom.some(x => x.id === 'acct-only'));
     fs.mkdirSync(path.join(offHome, 'data'), { recursive: true });
     fs.writeFileSync(path.join(offHome, 'data', 'mcp.json'), JSON.stringify({ custom: [{ id: 'legacy-srv', name: 'legacy', type: 'local', command: ['npx', '-y', 'legacy'] }], disabled: [] }), 'utf8');
     runSetup(['mcp', 'migrate-shared', '--accounts', 'account2']);
-    check('MCP: migrate-shared только в выбранный аккаунт', readReg('account2').custom.some(x => x.id === 'legacy-srv') && !readReg('account1').custom.some(x => x.id === 'legacy-srv'));
+    check('MCP: migrate-shared only for selected account', readReg('account2').custom.some(x => x.id === 'legacy-srv') && !readReg('account1').custom.some(x => x.id === 'legacy-srv'));
     runSetup(['quota', 'limit', '250', '--accounts', 'account2']);
     const st = JSON.parse(fs.readFileSync(path.join(offHome, 'data', 'state.json'), 'utf8'));
-    check('offline: квота изменена без сервера', JSON.stringify(st).includes('"limit":250'));
+    check('offline: quota changed offline', JSON.stringify(st).includes('"limit":250'));
     const osWrappers = [
       'install.bat', 'install.command', 'install.sh',
       'platform/windows/install.bat', 'platform/windows/launch.vbs', 'platform/windows/nk.cmd', 'platform/windows/start.bat', 'platform/windows/stop.bat',
@@ -1430,24 +1443,24 @@ async function main() {
       'platform/windows/run.bat', 'platform/windows/setup.bat',
       'platform/activate.ps1', 'platform/activate.sh'
     ];
-    check('offline: обёртки и папки ОС на месте', osWrappers.every(f => fs.existsSync(path.join(PROJECT, f))));
+    check('offline: platform wrappers and folders present', osWrappers.every(f => fs.existsSync(path.join(PROJECT, f))));
     const kiloEnv = { ...process.env, NK_HOME: HOME, NK_FAKE_KILO: '1', NK_FAKE_MODELS: '1', NK_NO_TERMINAL: '1' };
     const kout = execFileSync(process.execPath, [path.join(ROOT, 'bin', 'kilo.js'), '2'],
       { cwd: ROOT, env: kiloEnv, encoding: 'utf8', timeout: 60000, input: '' });
-    check('kilo2: запуск выбранного аккаунта', kout.includes('Fake agent получил задачу'), kout.slice(0, 200));
+    check('kilo2: launch selected account', kout.includes('Fake agent received a task'), kout.slice(0, 200));
     const ksel = execFileSync(process.execPath, [path.join(ROOT, 'bin', 'kilo.js')],
       { cwd: ROOT, env: kiloEnv, encoding: 'utf8', timeout: 60000, input: '2\n' });
-    check('kilo: выбор аккаунта перед запуском', ksel.includes('Какой аккаунт использовать?') && ksel.includes('account2') && ksel.includes('Fake agent'), ksel.slice(0, 200));
+    check('kilo: account picker before launch', ksel.includes('Which account?') && ksel.includes('account2') && ksel.includes('Fake agent'), ksel.slice(0, 200));
   } finally {
     try { fs.rmSync(offHome, { recursive: true, force: true }); } catch {}
   }
 
-  section('30. Kilo DB: перенос путей между ОС');
+  section('30. Kilo DB: cross-platform path migration');
   {
     let DatabaseSync = null;
     try { ({ DatabaseSync } = require('node:sqlite')); } catch {}
     if (!DatabaseSync) {
-      console.log('  - skip: node:sqlite недоступен на этой версии Node');
+      console.log('  - skip: node:sqlite unavailable on this version Node');
     } else {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-kilo-db-'));
       try {
@@ -1472,22 +1485,22 @@ async function main() {
         const rows = checkDb.prepare('SELECT id, worktree, sandboxes FROM project').all();
         const cur = rows.find(x => x.id === 'current');
         const sandboxes = JSON.parse(cur.sandboxes);
-        check('db: worktree перенесён в текущий root', cur.worktree === worktree, cur.worktree);
-        check('db: несуществующие sandboxes удалены', sandboxes.length === 1 && sandboxes[0] === worktree, cur.sandboxes);
-        check('db: чужой проект не тронут', rows.find(x => x.id === 'other').worktree === 'C:/Users/dev/GitHub/Gone');
+        check('db: worktree moved to current root', cur.worktree === worktree, cur.worktree);
+        check('db: missing sandboxes removed', sandboxes.length === 1 && sandboxes[0] === worktree, cur.sandboxes);
+        check('db: unrelated project unchanged', rows.find(x => x.id === 'other').worktree === 'C:/Users/dev/GitHub/Gone');
         const dirs = checkDb.prepare('SELECT directory FROM project_directory WHERE project_id=?').all('current').map(x => x.directory);
-        check('db: project_directory перенесён', dirs.length === 1 && dirs[0] === worktree, JSON.stringify(dirs));
+        check('db: project_directory migrated', dirs.length === 1 && dirs[0] === worktree, JSON.stringify(dirs));
         checkDb.close();
-        check('db: изменённые записи посчитаны', r.ok && r.changed >= 3, JSON.stringify(r));
+        check('db: changed records counted', r.ok && r.changed >= 3, JSON.stringify(r));
         const again = repairKiloDb('account1', { dbPath, root });
-        check('db: повторный проход ничего не меняет', again.ok && again.changed === 0, JSON.stringify(again));
+        check('db: second pass makes no changes', again.ok && again.changed === 0, JSON.stringify(again));
       } finally {
         try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
       }
     }
   }
 
-  section('31. Portability: копия под другим именем');
+  section('31. Portability: copy with a new name');
 
   const mvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-moved-'));
   const copyDir = path.join(mvRoot, 'TOTALLY-OTHER-FOLDER');
@@ -1504,18 +1517,18 @@ async function main() {
       { cwd: mvApp, env: mvEnv, encoding: 'utf8', timeout: 30000 }).trim();
     // On macOS os.tmpdir() is /var/... which is a symlink to /private/var/...;
     // compare physical paths so the check passes on every platform.
-    check('portability: CODE_ROOT берётся из копии', path.resolve(mvCodeRoot) === fs.realpathSync(mvApp), mvCodeRoot);
+    check('portability: CODE_ROOT loaded from copy', path.resolve(mvCodeRoot) === fs.realpathSync(mvApp), mvCodeRoot);
     const mvKilo = execFileSync(process.execPath, ['bin/kilo.js', '2'],
       { cwd: mvApp, env: mvEnv, encoding: 'utf8', timeout: 60000, input: '' });
-    check('portability: kilo работает после переноса', mvKilo.includes('Fake agent получил задачу') && !mvKilo.includes(ROOT), mvKilo.slice(0, 200));
+    check('portability: kilo works after relocation', mvKilo.includes('Fake agent received a task') && !mvKilo.includes(ROOT), mvKilo.slice(0, 200));
     const mvSetup = execFileSync(process.execPath, ['bin/setup.js', 'status', '--accounts', 'account2'],
       { cwd: mvApp, env: mvEnv, encoding: 'utf8', timeout: 60000 });
-    check('portability: setup работает после переноса', mvSetup.includes('account2'), mvSetup.slice(0, 200));
+    check('portability: setup works after relocation', mvSetup.includes('account2'), mvSetup.slice(0, 200));
   } finally {
     try { fs.rmSync(mvRoot, { recursive: true, force: true }); } catch {}
   }
 
-  section('32. Установщик и настраиваемое число аккаунтов');
+  section('32. Installer and account count');
   {
     const instRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kilohub-install-'));
     const instHome = path.join(instRoot, 'home');
@@ -1533,22 +1546,22 @@ async function main() {
     const readAgents = () => JSON.parse(fs.readFileSync(path.join(instHome, 'data', 'state.json'), 'utf8')).agents;
     try {
       runInstall(['-n', '3', '-y', '--skip-kilo', '--no-cli']);
-      check('installer: 3 профиля созданы', fs.existsSync(path.join(instHome, 'profiles', 'account3')) && !fs.existsSync(path.join(instHome, 'profiles', 'account4')));
+      check('installer: 3 profiles created', fs.existsSync(path.join(instHome, 'profiles', 'account3')) && !fs.existsSync(path.join(instHome, 'profiles', 'account4')));
       check('installer: accounts.json count=3', readAccounts().count === 3, JSON.stringify(readAccounts()));
-      check('installer: state ровно 3 агента', Object.keys(readAgents()).length === 3, Object.keys(readAgents()).join(','));
-      check('installer: конфиг и AGENTS.md', fs.existsSync(path.join(instHome, 'profiles', 'account1', 'config', 'kilo', 'kilo.json')) &&
+      check('installer: state exactly 3 agents', Object.keys(readAgents()).length === 3, Object.keys(readAgents()).join(','));
+      check('installer: configuration and AGENTS.md', fs.existsSync(path.join(instHome, 'profiles', 'account1', 'config', 'kilo', 'kilo.json')) &&
         fs.existsSync(path.join(instHome, 'profiles', 'account1', 'config', 'kilo', 'AGENTS.md')));
-      check('installer: проект account1 создан', fs.existsSync(path.join(instHome, 'projects', 'account1')));
+      check('installer: project account1 created', fs.existsSync(path.join(instHome, 'projects', 'account1')));
 
       runInstall(['-n', '3', '-y', '--skip-kilo']);
-      check('installer: шиммы kilo/kilo1..kilo3', ['kilo', 'kilo1', 'kilo2', 'kilo3'].every(n => fs.existsSync(path.join(instBin, process.platform === 'win32' ? n + '.bat' : n))) &&
+      check('installer: shims kilo/kilo1..kilo3', ['kilo', 'kilo1', 'kilo2', 'kilo3'].every(n => fs.existsSync(path.join(instBin, process.platform === 'win32' ? n + '.bat' : n))) &&
         !fs.existsSync(path.join(instBin, process.platform === 'win32' ? 'kilo4.bat' : 'kilo4')));
 
       runInstall(['-n', '5', '-y', '--skip-kilo', '--no-cli']);
-      check('installer: добавлены account4/account5', fs.existsSync(path.join(instHome, 'profiles', 'account5')) && Object.keys(readAgents()).length === 5);
+      check('installer: added account4/account5', fs.existsSync(path.join(instHome, 'profiles', 'account5')) && Object.keys(readAgents()).length === 5);
 
       runInstall(['-n', '2', '-y', '--skip-kilo', '--no-cli']);
-      check('installer: уменьшение не удаляет профили', readAccounts().count === 2 && fs.existsSync(path.join(instHome, 'profiles', 'account5')));
+      check('installer: reducing count preserves profiles', readAccounts().count === 2 && fs.existsSync(path.join(instHome, 'profiles', 'account5')));
       const ids = execFileSync(process.execPath, ['-e', "console.log(require('./core/paths').AGENT_IDS.join(','))"],
         { cwd: ROOT, env: { ...instEnv, NK_ACCOUNTS: '2' }, encoding: 'utf8', timeout: 30000 }).trim();
       check('paths: NK_ACCOUNTS=2 → account1,account2', ids === 'account1,account2', ids);
@@ -1560,40 +1573,40 @@ async function main() {
       fs.writeFileSync(stateFile, JSON.stringify(raw), 'utf8');
       const migrated = execFileSync(process.execPath, ['-e', "const S=require('./core/state'); const s=S.load(); console.log(s.agents.account1.project)"],
         { cwd: ROOT, env: { ...instEnv, NK_ACCOUNTS: '2' }, encoding: 'utf8', timeout: 30000 }).trim();
-      check('state: путь агента перенесён с Windows', migrated === path.join(instHome, 'projects', 'account1'), migrated);
+      check('state: agent path migrated from Windows', migrated === path.join(instHome, 'projects', 'account1'), migrated);
     } finally {
       try { fs.rmSync(instRoot, { recursive: true, force: true }); } catch {}
     }
   }
 
-  section('33. Профили: удаление с перенумерацией, doctor/repair');
+  section('33. Profile removal and renumbering, doctor/repair');
   {
     const readTestAccounts = () => JSON.parse(fs.readFileSync(path.join(HOME, 'data', 'accounts.json'), 'utf8'));
     const before = await api('GET', '/api/state');
     const n0 = before.data.agents.length;
-    check('profiles: на старте >=3 аккаунтов', n0 >= 3, String(n0));
+    check('profiles: at startup >=3 accounts', n0 >= 3, String(n0));
     const del = await api('DELETE', '/api/agents/account2');
-    check('profiles: DELETE account2 ok, count уменьшен', del.status === 200 && del.data.ok === true && del.data.count === n0 - 1, del.text.slice(0, 200));
-    check('profiles: accounts.json совпадает', readTestAccounts().count === n0 - 1, JSON.stringify(readTestAccounts()));
-    check('profiles: последний номер исчез после сдвига', !fs.existsSync(path.join(HOME, 'profiles', 'account' + n0)));
-    check('profiles: account2 на месте (бывший account3)', fs.existsSync(path.join(HOME, 'profiles', 'account2', 'data')));
+    check('profiles: DELETE account2 ok, count reduced', del.status === 200 && del.data.ok === true && del.data.count === n0 - 1, del.text.slice(0, 200));
+    check('profiles: accounts.json matches', readTestAccounts().count === n0 - 1, JSON.stringify(readTestAccounts()));
+    check('profiles: final number removed after shift', !fs.existsSync(path.join(HOME, 'profiles', 'account' + n0)));
+    check('profiles: account2 present (formerly account3)', fs.existsSync(path.join(HOME, 'profiles', 'account2', 'data')));
     const after = await api('GET', '/api/state');
-    check('profiles: state показывает N-1 агент', after.data.agents.length === n0 - 1 && !after.data.agents.some(a => a.id === 'account' + n0), 'agents=' + after.data.agents.map(a => a.id).join(','));
+    check('profiles: state shows N-1 agent', after.data.agents.length === n0 - 1 && !after.data.agents.some(a => a.id === 'account' + n0), 'agents=' + after.data.agents.map(a => a.id).join(','));
     const badDel = await api('DELETE', '/api/agents/account9');
-    check('profiles: неизвестный аккаунт → 404', badDel.status === 404, String(badDel.status));
+    check('profiles: unknown account → 404', badDel.status === 404, String(badDel.status));
     const doc = await api('GET', '/api/doctor');
-    check('doctor: диагноз с проверками', doc.status === 200 && doc.data.diagnose && Array.isArray(doc.data.diagnose.checks) && doc.data.diagnose.checks.length > 0, doc.text.slice(0, 200));
+    check('doctor: diagnostics include checks', doc.status === 200 && doc.data.diagnose && Array.isArray(doc.data.diagnose.checks) && doc.data.diagnose.checks.length > 0, doc.text.slice(0, 200));
     const rep = await api('POST', '/api/repair');
-    check('repair: действия перечислены', rep.status === 200 && rep.data.ok === true && Array.isArray(rep.data.actions) && rep.data.actions.length > 0, rep.text.slice(0, 200));
+    check('repair: repair lists actions', rep.status === 200 && rep.data.ok === true && Array.isArray(rep.data.actions) && rep.data.actions.length > 0, rep.text.slice(0, 200));
   }
 
-  section('Итог');
-  console.log(`  пройдено: ${pass}, провалено: ${fail}`);
+  section('Summary');
+  console.log(`  passed: ${pass}, failed: ${fail}`);
   if (fail) {
-    console.log('\nПровалы:');
+    console.log('\nFailures:');
     for (const f of failures) console.log('  - ' + f);
-    console.log('\nЛог сервера (хвост):\n' + logs.split('\n').slice(-40).join('\n'));
-    console.log('\nТестовый HOME оставлен для разбора: ' + HOME);
+    console.log('\nServer log (tail):\n' + logs.split('\n').slice(-40).join('\n'));
+    console.log('\nTest HOME retained for debugging: ' + HOME);
   } else {
     // Stop the panel before removing its runtime dir, so no orphan server keeps
     // running (and listening) after a green test run.
@@ -1606,8 +1619,8 @@ async function main() {
 main().catch(async (e) => {
   const frame = String(e.stack || '').match(/run-tests\.js:\d+:\d+/g);
   reportFailure([e.name, e.code, e.cause?.code, ...(frame || [])].filter(Boolean).join(' '));
-  console.error('\n\x1b[31mТесты упали:\x1b[0m ' + (e && e.stack || e));
-  console.error('\nЛог сервера:\n' + logs.split('\n').slice(-60).join('\n'));
+  console.error('\n\x1b[31mTests failed:\x1b[0m ' + (e && e.stack || e));
+  console.error('\nServer log:\n' + logs.split('\n').slice(-60).join('\n'));
   try { await stopServer(); } catch {}
   process.exit(1);
 });

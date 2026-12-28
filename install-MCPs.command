@@ -5,7 +5,7 @@ node bin/nk.js store "$@"
 status=$?
 if [ $status -ne 0 ]; then
   echo
-  printf 'Нажми Enter, чтобы закрыть окно…'
+  printf 'Press Enter, to close this window…'
   read -r _
 fi
 exit $status

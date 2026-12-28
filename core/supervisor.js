@@ -67,7 +67,7 @@ function assertSafeCwd(cwd) {
     // check additionally catches a symlink from an allowed project dir
     // pointing into profiles/ or data/.
     if (inside(abs, r) || inside(absReal, rReal)) {
-      throw new Error('Рабочий каталог задачи не может находиться внутри ' + r + ': укажи каталог проекта пользователя вне profiles/ и data/');
+      throw new Error('Task directory cannot be inside ' + r + ': choose a project outside profiles/ and data/');
     }
   }
 }
@@ -159,15 +159,15 @@ function scheduleRetry(task, attempt) {
             role: t.role, model: alt.model, variant: alt.binding && alt.binding.variant,
             project: t.project, worktree: t.worktree, status: 'queued',
             source: 'fallback', createdBy: 'ui', retryOf: t.id,
-            note: 'fallback после rate-limit бесплатной модели'
+            note: 'fallback after rate-limit free model'
           });
-          S.updateTask(task.id, { error: (t.error || '') + '\nБесплатная модель перегружена — выбран fallback: ' + alt.model });
+          S.updateTask(task.id, { error: (t.error || '') + '\nFree model overloaded — selected fallback: ' + alt.model });
           require('./scheduler').tick().catch(() => {});
           return;
         }
       } catch {}
     }
-    S.updateTask(task.id, { error: (t.error || '') + `\nПревышено макс. число повторов (${maxRetries})` });
+    S.updateTask(task.id, { error: (t.error || '') + `\nRetry limit exceeded (${maxRetries})` });
     return;
   }
   // A 429 marks the account limited; wait until the limit expires as well,
@@ -180,7 +180,7 @@ function scheduleRetry(task, attempt) {
     if (limitedUntil > Date.now()) delay = Math.max(delay, limitedUntil - Date.now() + 500);
   } catch {}
   const retryAt = Date.now() + Math.round(delay);
-  log.info(`Планирую повтор задачи ${task.id} через ${Math.round(delay)} мс (попытка ${used + 1}/${maxRetries})`);
+  log.info(`Scheduling task retry ${task.id} in ${Math.round(delay)} ms (attempt ${used + 1}/${maxRetries})`);
   S.updateTask(task.id, { retryCount: used + 1, retryAt });
   const timer = setTimeout(() => {
     retryTimers.delete(task.id);
@@ -243,7 +243,7 @@ function restorePendingRetries() {
     if (t.status !== 'error' || !t.retryAt || !isTransientError(t.error)) continue;
     const remaining = Math.max(0, t.retryAt - Date.now());
     if (t.retryCount >= retryMax()) continue;
-    log.info(`Восстанавливаю отложенный повтор задачи ${t.id} через ${Math.round(remaining)} мс`);
+    log.info(`Restoring scheduled retry ${t.id} in ${Math.round(remaining)} ms`);
     const timer = setTimeout(() => {
       retryTimers.delete(t.id);
       const cur = S.task(t.id);
@@ -273,7 +273,7 @@ function handleEvent(task, ev) {
       emitOutput(task, 'text', text);
       // Kilo asks for input in plain text; notify once per task via the
       // Telegram aggregator (dedup happens there).
-      if (/(нужен ввод|требуется ввод|нужно подтверждение|please confirm|awaiting (your )?input|do you want to proceed|y\/n\?)/i.test(text)) {
+      if (/(input needed|input required|confirmation required|please confirm|awaiting (your )?input|do you want to proceed|y\/n\?)/i.test(text)) {
         try {
           require('./telegram').notify('task_need_input', {
             account: task.account, taskId: task.id,
@@ -302,7 +302,7 @@ function handleEvent(task, ev) {
     return;
   }
   if (type === 'step_start') {
-    emitOutput(task, 'step', 'шаг модели…');
+    emitOutput(task, 'step', 'model step…');
     return;
   }
   if (type === 'step_finish') {
@@ -334,7 +334,7 @@ function handleEvent(task, ev) {
   if (type === 'error') {
     const e = ev.error || {};
     const msg = (e.data && e.data.message) || e.message || e.name || JSON.stringify(e).slice(0, 500);
-    appendOutput(task, '\n[ошибка] ' + msg + '\n');
+    appendOutput(task, '\n[failed] ' + msg + '\n');
     emitOutput(task, 'error', msg);
     appendLog(task, 'error', msg);
     S.updateTask(task.id, { error: redact(String(msg)).slice(0, 2000) }, true);
@@ -347,7 +347,7 @@ function handleEvent(task, ev) {
       if (cfg && cfg.binding) {
         providers.markBindingFailed(task.account, cfg.binding.id, 5 * 60 * 1000);
         try { require('./config').syncAgent(task.account, { models: null }); } catch {}
-        log.info(`Провайдер ${cfg.provider && cfg.provider.id} аккаунта ${task.account} помечен как сбойный — выбран следующий по приоритету`);
+        log.info(`Provider ${cfg.provider && cfg.provider.id} account ${task.account} marked failed — selected next by priority`);
       }
     }
     return;
@@ -358,27 +358,27 @@ function handleEvent(task, ev) {
 }
 
 function start(task) {
-  if (running.has(task.id)) return { ok: false, error: 'Задача уже выполняется' };
+  if (running.has(task.id)) return { ok: false, error: 'Task already running' };
   // Fresh status from state (the passed task may be a stale snapshot taken
   // before awaits in scheduler.dispatch): never spawn a task that reached a
   // terminal status — cancelled (incl. cancel during prepareWorktree/jitter),
   // done or error. Preserve the existing terminal status untouched.
   const cur = S.task(task.id) || task;
   if (cur && ['done', 'error', 'cancelled'].includes(cur.status)) {
-    log.info(`Задача ${task.id}: запуск прерван, статус ${cur.status}`);
+    log.info(`New task ${task.id}: launch interrupted, status ${cur.status}`);
     return {
       ok: false,
       cancelled: cur.status === 'cancelled',
       terminal: true,
-      error: cur.status === 'cancelled' ? 'Отменено пользователем' : 'Задача уже завершена: ' + cur.status
+      error: cur.status === 'cancelled' ? 'Cancelled by user' : 'Task already complete: ' + cur.status
     };
   }
-  if (stopping) return { ok: false, error: 'Пульт останавливается' };
+  if (stopping) return { ok: false, error: 'Dashboard shutting down' };
   if (stopRequested()) {
-    S.updateTask(task.id, { status: 'cancelled', error: 'Остановлено по флагу STOP', endedAt: Date.now() });
-    S.updateAgent(task.account, { status: 'idle', lastError: 'Остановлено по флагу STOP' }, true);
-    log.info(`Задача ${task.id}: остановлена по флагу STOP`);
-    return { ok: false, cancelled: true, error: 'Остановлено по флагу STOP' };
+    S.updateTask(task.id, { status: 'cancelled', error: 'Stopped by flag STOP', endedAt: Date.now() });
+    S.updateAgent(task.account, { status: 'idle', lastError: 'Stopped by flag STOP' }, true);
+    log.info(`New task ${task.id}: stopped by flag STOP`);
+    return { ok: false, cancelled: true, error: 'Stopped by flag STOP' };
   }
   const agent = task.account;
   ensureProfile(agent);
@@ -387,7 +387,7 @@ function start(task) {
   catch (e) {
     S.updateTask(task.id, { status: 'error', error: e.message, endedAt: Date.now() });
     S.updateAgent(agent, { status: 'error', lastError: e.message }, true);
-    log.error('Не найден Kilo CLI: ' + e.message);
+    log.error('Missing Kilo CLI: ' + e.message);
     return { ok: false, error: e.message };
   }
   const cwd = task.worktreeDir || task.project;
@@ -404,14 +404,22 @@ function start(task) {
   // Continue from a checkpoint: resume the same Kilo session and tell the agent
   // which steps are already done so they are not repeated.
   const prompt = cpStep > 0
-    ? `Продолжи задачу с шага ${cpStep + 1}. Шаги 1..${cpStep} уже выполнены, не повторяй их.\n\nИсходная задача:\n${task.prompt}`
+    ? `Resume the task from step ${cpStep + 1}. Steps 1..${cpStep} are complete. Do not repeat them.\n\nOriginal task:\n${task.prompt}`
     : task.prompt;
-  const args = [bin.script, 'run', prompt, '--format', 'json'];
+  // Kilohub roles are instructions for Kilo's native code agent. The native
+  // orchestrator cannot call hub MCP tools and custom agents are not installed.
+  const roles = {
+    reviewer: 'Review for correctness, regressions and missing tests. Report findings with file references.',
+    architect: 'Analyze architecture and tradeoffs. Provide an implementation plan before making changes.',
+    tester: 'Focus on reproducible tests, edge cases and verification.',
+    docs: 'Focus on clear, accurate documentation and runnable examples.',
+    fast: 'Make a focused change and run the most relevant checks.',
+    orchestrator: 'Use hub_list_agents, delegate independent work to other accounts with hub_delegate, then use hub_wait to collect results. Summarize outcomes and failures. You must delegate at least once.'
+  };
+  const instruction = Object.hasOwn(roles, task.role) ? roles[task.role] : '';
+  const message = instruction ? instruction + '\n\n' + prompt : prompt;
+  const args = [bin.script, 'run', message.startsWith('-') ? 'Task: ' + message : message, '--format', 'json', '--agent', 'code'];
   if (cpStep > 0 && cpData && cpData.sessionID) args.push('--session', cpData.sessionID);
-  // Роль `orchestrator` в Kilo зарезервирована встроенным агентом с урезанным
-  // набором инструментов (без MCP). Запускаем наш агент `conductor`.
-  const kiloAgent = task.role === 'orchestrator' ? 'conductor' : task.role;
-  if (kiloAgent) args.push('--agent', kiloAgent);
   if (task.model) args.push('--model', task.model);
   if (task.variant) args.push('--variant', task.variant);
   args.push('--auto', '--title', task.title || ('Kilohub ' + task.id));
@@ -434,10 +442,10 @@ function start(task) {
   S.updateAgent(agent, { status: 'working', lastError: null, lastTaskId: task.id });
   writeActive(agent, task.id, child.pid);
   appendLog(task, 'start', `pid=${child.pid} cwd=${cwd} agent=${task.role || '-'} model=${task.model || '-'} variant=${task.variant || '-'}`);
-  emitOutput(task, 'meta', `Запуск: ${task.role || 'code'} · ${task.model || 'модель по умолчанию'}${task.variant ? ' · ' + task.variant : ''}\n${cwd}`);
+  emitOutput(task, 'meta', `Starting: ${task.role || 'code'} · ${task.model || 'default model'}${task.variant ? ' · ' + task.variant : ''}\n${cwd}`);
 
   entry.timer = setTimeout(() => {
-    appendLog(task, 'timeout', `превышен таймаут ${Math.round(timeoutMs / 60000)} мин`);
+    appendLog(task, 'timeout', `timed out ${Math.round(timeoutMs / 60000)} min`);
     entry.timedOut = true;
     killTree(child.pid);
   }, timeoutMs);
@@ -470,7 +478,7 @@ function start(task) {
     // same best-effort raw/log path as unparseable JSON lines, never throw.
     if (buf.length > STDOUT_LINE_MAX) {
       if (!bufTruncated) {
-        const marker = '[stdout обрезан: строка без перевода строки превышает 1 МБ]';
+        const marker = '[stdout truncated: single line exceeds 1 MB]';
         appendOutput(task, marker + '\n');
         emitOutput(task, 'raw', marker);
         appendLog(task, 'raw', marker);
@@ -510,32 +518,28 @@ function start(task) {
     if (timedOut) status = 'error';
     let error = null;
     if (status === 'error') {
-      error = cancelled ? 'Отменено' : timedOut ? 'Таймаут задачи' : (t && t.error) || entry.lastErr || ('Kilo завершился с кодом ' + code + (stderr ? ': ' + redact(stderr).trim().split(/\r?\n/).slice(-4).join(' ') : ''));
+      error = cancelled ? 'Cancelled' : timedOut ? 'Task timeout' : (t && t.error) || entry.lastErr || ('Kilo exited with code ' + code + (stderr ? ': ' + redact(stderr).trim().split(/\r?\n/).slice(-4).join(' ') : ''));
       if (detectLimit(error + '\n' + stderr)) quota.markLimit(agent, 60, 'exit').catch(() => {});
     }
-    if (status === 'cancelled') error = 'Отменено пользователем';
+    if (status === 'cancelled') error = 'Cancelled by user';
 
-    // Оркестратор обязан реально делегировать работу. Модель иногда отвечает
-    // планом и завершает процесс без единого вызова hub_delegate — такой
-    // результат нельзя считать успешным. Даём одну автоматическую попытку с
-    // усиленным требованием делегировать.
     if (status === 'done' && task.role === 'orchestrator' && !orchestratorChildren(task.id).length) {
       status = 'error';
-      error = 'Оркестратор завершил работу без делегирования дочерних задач';
+      error = 'Orchestrator finished without delegating subtasks';
       if (!task.orchestrationRetried) {
         try {
           const retry = S.addTask({
             title: task.title, prompt: task.prompt +
-              '\n\nВАЖНО: в прошлой попытке ты ответил планом, но НЕ вызвал hub_delegate, и задача провалилась. ' +
-              'Сейчас обязательно вызови hub_delegate с wait:true и доведи дочерние задачи до финального статуса. План без делегирования недопустим.',
+              '\n\nIMPORTANT: The last attempt returned a plan without calling hub_delegate, and failed. ' +
+              'You must now call hub_delegate with wait:true and wait until all subtasks finish. A plan alone is insufficient.',
             account: task.account, role: 'orchestrator', model: task.model || null,
             variant: task.variant || null, project: task.project, worktree: task.worktree,
             status: 'queued', source: task.source, createdBy: 'supervisor',
             retryOf: task.id, orchestrationRetried: true,
-            note: 'автоповтор: оркестратор не делегировал задачу'
+            note: 'automatic retry: no delegation'
           });
-          appendLog(task, 'orchestration', 'нет дочерних задач — создан автоповтор ' + retry.id);
-          log.warn(`Оркестратор ${task.id} не делегировал работу — автоповтор ${retry.id}`);
+          appendLog(task, 'orchestration', 'no subtasks — retry created ' + retry.id);
+          log.warn(`Orchestrator ${task.id} did not delegate — retry ${retry.id}`);
         } catch {}
       }
     }
@@ -545,8 +549,8 @@ function start(task) {
     });
     S.updateAgent(agent, { status: status === 'error' ? 'error' : 'idle', lastError: error || null }, true);
     appendLog(task, 'finish', `status=${status} code=${code}` + (error ? ' error=' + error : ''));
-    emitOutput(task, 'meta', `\n— ${status === 'done' ? 'Готово' : status === 'cancelled' ? 'Отменено' : 'Ошибка'} (код ${code}, ${Math.round((Date.now() - entry.startedAt) / 1000)} с)` + (error ? '\n' + error : ''));
-    log.info(`Задача ${task.id} (${agent}) → ${status}` + (error ? ': ' + error : ''));
+    emitOutput(task, 'meta', `\n— ${status === 'done' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Error'} (code ${code}, ${Math.round((Date.now() - entry.startedAt) / 1000)} s)` + (error ? '\n' + error : ''));
+    log.info(`New task ${task.id} (${agent}) → ${status}` + (error ? ': ' + error : ''));
     quota.refresh(agent, true).catch(() => {});
     S.emit('agent', S.publicAgent(S.agent(agent)));
     try { require('./scheduler').tick(); } catch {}
@@ -558,7 +562,7 @@ function start(task) {
       telegram.notify('task_error', { account: agent, taskId: task.id, error });
       const t = S.task(task.id);
       if (t && isTransientError(error)) {
-        log.info(`Задача ${task.id} упала с временной ошибкой — планирую автоповтор`);
+        log.info(`New task ${task.id} failed temporarily — retry scheduled`);
         scheduleRetry(t, t.retryCount || 0);
       }
     }
@@ -572,21 +576,21 @@ function cancel(taskId, reason) {
   if (task && task.source === 'orchestrator') {
     try {
       telegram.notify('orchestrator_stopped', {
-        account: task.account, taskId: task.id, reason: reason || 'остановлено пользователем'
+        account: task.account, taskId: task.id, reason: reason || 'stopped by user'
       });
     } catch {}
   }
   if (!e) {
     if (task && ['queued', 'running'].includes(task.status)) {
-      S.updateTask(taskId, { status: 'cancelled', error: 'Отменено до запуска', endedAt: Date.now() });
+      S.updateTask(taskId, { status: 'cancelled', error: 'Cancelled before launch', endedAt: Date.now() });
       S.dequeue(taskId);
       S.emit('agent', S.publicAgent(S.agent(task.account)));
       return { ok: true, queued: true };
     }
-    return { ok: false, error: 'Задача не выполняется' };
+    return { ok: false, error: 'Task is not running' };
   }
   e.cancelled = true;
-  appendLog(task || { id: taskId }, 'cancel', reason || 'отмена пользователем');
+  appendLog(task || { id: taskId }, 'cancel', reason || 'user cancellation');
   killTree(e.child.pid);
   return { ok: true, pid: e.child.pid };
 }
@@ -607,11 +611,16 @@ function cancelAll(reason) {
     e.cancelled = true;
     try { killTree(e.child.pid); } catch {}
   }
-  running.clear();
-  for (const t of S.queuedTasks()) {
-    if (!['queued', 'running'].includes(t.status)) continue;
+  // Include tasks preparing a worktree, waiting for jitter or awaiting retry.
+  for (const t of S.get().tasks) {
+    if (t.status !== 'queued' && !(t.status === 'error' && t.retryAt)) continue;
+    for (const key of [t.id, t.id + ':recheck']) {
+      clearTimeout(retryTimers.get(key));
+      retryTimers.delete(key);
+    }
     stopped += 1;
-    S.updateTask(t.id, { status: 'cancelled', error: reason, endedAt: Date.now() });
+    S.updateTask(t.id, { status: 'cancelled', retryAt: null, error: reason, endedAt: Date.now() });
+    S.dequeue(t.id);
   }
   return { ok: true, reason, stopped };
 }

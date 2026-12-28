@@ -26,31 +26,31 @@ const problems = [];
 // 1) Placeholder brackets: square or angle, Latin or Cyrillic content.
 const brackets = ['[', ']', '<', '>'].filter(ch => licenseText.includes(ch));
 if (brackets.length) {
-  problems.push('LICENSE содержит квадратные/угловые скобки: ' + brackets.join(' '));
+  problems.push('LICENSE contains square or angle brackets: ' + brackets.join(' '));
 }
 
 // 2) Placeholder marker words in both alphabets.
 const markers = licenseText.match(/YOUR\s+NAME|ВПИШИ|TODO/gi);
 if (markers) {
-  problems.push('LICENSE содержит плейсхолдер: ' + [...new Set(markers)].join(', '));
+  problems.push('LICENSE contains placeholder: ' + [...new Set(markers)].join(', '));
 }
 
 // 3) A real copyright line with a non-empty holder.
 const copyright = licenseText.match(/^Copyright\s+\(c\)\s+(\d{4})\s+(.+?)\s*$/m);
 if (!copyright) {
-  problems.push('LICENSE: нет строки "Copyright (c) <год> <держатель>"');
+  problems.push('LICENSE: missing line "Copyright (c) <year> <holder>"');
 } else if (!copyright[2] || !copyright[2].trim()) {
-  problems.push('LICENSE: пустой держатель в строке Copyright');
+  problems.push('LICENSE: empty holder on line Copyright');
 }
 
 // 4) The MIT body must not be truncated or rewritten.
 if (!/Permission is hereby granted/i.test(licenseText)) {
-  problems.push('LICENSE: текст MIT изменён или обрезан (нет "Permission is hereby granted")');
+  problems.push('LICENSE: text MIT changed or truncated (missing "Permission is hereby granted")');
 }
 
 // 5) package.json license must be exactly MIT.
 if (pkg.license !== 'MIT') {
-  problems.push('package.json: license должен быть "MIT", найдено: ' + JSON.stringify(pkg.license));
+  problems.push('package.json: license must be "MIT", found: ' + JSON.stringify(pkg.license));
 }
 
 // 6) CHANGELOG links must match the declared repository (or be absent).
@@ -59,7 +59,7 @@ for (const u of urls) {
   if (/github\.com\//i.test(u)) {
     const repoUrl = pkg.repository && typeof pkg.repository === 'object' ? pkg.repository.url : pkg.repository;
     if (!repoUrl || String(u).replace(/\/$/, '').toLowerCase() !== String(repoUrl).replace(/\/$/, '').toLowerCase()) {
-      problems.push('CHANGELOG: ссылка ' + u + ' не совпадает с repository.url в package.json');
+      problems.push('CHANGELOG: link ' + u + ' does not match repository.url in package.json');
     }
   }
 }

@@ -1,309 +1,59 @@
 # Kilohub
 
-**Kilohub** — бесплатная локальная панель для работы с 1–9 аккаунтами [Kilo CLI](https://kilo.ai).
-Выберите исполнителей, опишите задачу и следите за результатами в одном окне.
-У каждого аккаунта свои настройки, сессии и папка проекта.
+Run coding tasks across one to nine isolated Kilo CLI profiles from a local dashboard. Assign a review to one account, send independent tasks to several, or have an orchestrator delegate work. Follow output as it arrives and review changes before merging.
 
-[![Node.js ≥ 22](https://img.shields.io/badge/Node.js-%E2%89%A522-339933?logo=node.js&logoColor=white)](https://nodejs.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg)](package.json)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey)
+![Kilohub task composer](docs/screenshots/workspace-light-2c0ee1dfa4.png)
 
-[Быстрый старт](#быстрый-старт) · [Интерфейс](#интерфейс) · [Управление аккаунтами](#аккаунты-и-профили) · [Команды CLI](#cli-справочник)
+[Dark theme](docs/screenshots/workspace-dark-7c2aae18b6.png) · [Account controls](docs/screenshots/accounts-685336a7e1.png) · [Mobile layout](docs/screenshots/mobile-24b6c443fe.png)
 
-![Главный экран Kilohub в светлой теме](docs/screenshots/workspace-light-82976db0b7.png)
+## Install
 
-Kilohub работает на `127.0.0.1` и не требует подписки. Внешние провайдеры
-моделей могут взимать плату за запросы. Kilo CLI хранит данные авторизации
-в локальных профилях. Не публикуйте папки `profiles/` и `data/`.
-
-## Содержание
-
-- [Возможности](#возможности)
-- [Установка](#установка)
-- [Быстрый старт](#быстрый-старт)
-- [Интерфейс](#интерфейс)
-- [Как это устроено](#как-это-устроено)
-- [Аккаунты и профили](#аккаунты-и-профили)
-- [CLI-справочник](#cli-справочник)
-- [Конфигурация](#конфигурация)
-- [Безопасность](#безопасность)
-- [Разработка](#разработка)
-- [Решение проблем](#решение-проблем)
-- [Вклад и лицензия](#вклад-и-лицензия)
-
-## Возможности
-
-```mermaid
-flowchart TD
-    UI["Браузер · http://127.0.0.1:&lt;port&gt;"] --> SRV["Kilohub server · core/server.js<br/>REST + SSE API · X-NK-Token · Host/Origin · /api/health"]
-    SRV --> RUN["Runner · core/runner.js<br/>spawn Kilo CLI по аккаунтам · retries · checkpoints"]
-    RUN --> CLI["Kilo CLI аккаунт N — kilo / kiloN<br/>изолированный профиль: kilo.db · kilo.json · auth.json"]
-    CLI -->|"task events"| SRV
-    CLI --> PROF["profiles/&lt;account&gt;/"]
-```
-
-Поток: браузер → Kilohub server → per-account Kilo CLI (runner/TUI/MCP) → изолированные
-профили в `profiles/<account>/`.
-
-| Область | Что умеет |
-| --- | --- |
-| **Аккаунты** | 1–9 изолированных профилей Kilo CLI (`XDG_CONFIG/DATA/STATE/CACHE_HOME`, своя git-идентичность, свой `kilo.db`). Удаление профиля из панели или CLI с автоматической перенумерацией. |
-| **Задачи** | Параллельный запуск на выбранные аккаунты; режим оркестратора (`conductor`), который делегирует подзадачи другим аккаунтам через MCP-инструменты `hub_*`. Чекпоинты, ретраи с backoff, отмена, resume после рестарта. |
-| **Квоты** | Реальный расход из `kilo.db` профиля + live-события шагов. Окно 24 ч, пороги 80/95/100%, автоперенос очереди на аккаунт со свободным остатком. |
-| **Модели** | Живой каталог ai-gateway Kilo: free/paid, пометка обучаемости, варианты reasoning. Пресеты по ролям. |
-| **MCP** | Встроенный `hub` для делегирования, файловый, git, fetch, Playwright и свои серверы — отдельно на каждый аккаунт, проверка через `tools/list`. |
-| **Git** | Задача в отдельном worktree с веткой `agent/<account>/<task>`; diff, merge, rebase, discard из панели. |
-| **Диагностика** | `nk doctor` / панель «Настройки»: проверка Node, Kilo CLI, профилей, авторизации и команд `kiloN`. `nk repair` восстанавливает конфиги, пути в `kilo.db` и шиммы после переноса папки. |
-| **Уведомления** | Telegram (по желанию): события задач, агрегация, ретраи по `retry_after`. |
-
-## Установка
-
-Установите [Node.js 22 или новее](https://nodejs.org/) и Git.
-Скачайте ZIP с GitHub и распакуйте его или клонируйте проект.
+Use a current Node.js 22 LTS patch or newer, npm and Git. Install Kilo CLI for live tasks. The dashboard has no production npm dependencies or frontend compilation step.
 
 ```sh
 git clone https://github.com/devilnevecry/kilohub.git
 cd kilohub
+npm install -g @kilocode/cli
+npm run setup -- --accounts 2 --no-cli -y
+npm start
 ```
 
-Выберите один способ установки. Для обычного запуска `npm ci` не нужен.
+The example creates two profiles without changing your shell PATH. For interactive setup and optional shortcuts, run `npm run setup` instead. Stop the dashboard before changing the account count. The installer can install Kilo CLI if missing. `npm run install:cli` installs Kilohub shortcuts, not the Kilo runtime.
 
-- **Windows:** двойной клик по `install.bat` (→ `platform/windows/install.bat`).
-- **macOS:** двойной клик по `install.command` (или `./install.sh` → `platform/macos/install.sh`).
-- **Linux:** `./install.sh` (→ `platform/linux/install.sh`).
-- **Любая ОС:** `node bin/install.js -n 3 -y` (или `npm run setup` из корня папки проекта).
+Open the address printed at startup, usually `http://127.0.0.1:4577`. A busy port moves the dashboard to the next available port. Use `npm run launch` to open a browser automatically, or use `platform/windows/launch.vbs`, `platform/macos/launch.command` or `platform/linux/launch.sh`. Stop with Ctrl+C in the foreground terminal or `npm run stop` in another shell.
 
-Установщик:
+## Run a task
 
-1. проверяет Node.js 22+ и Kilo CLI; если Kilo нет — объясняет и предлагает поставить
-   `npm i -g @kilocode/cli` прямо сейчас;
-2. спрашивает, сколько аккаунтов нужно (1..9);
-3. создаёт изолированные `profiles/accountN`, проекты `projects/accountN`, конфиги Kilo
-   и `AGENTS.md`, git-идентичность;
-4. добавляет команды `nk`, `kilo`, `kilo1..kiloN` в PATH;
-5. переносит устаревшие пути профилей, если папку скопировали с другой ОС.
+1. Open **Accounts** and select **Sign in**. Finish authentication in the terminal and browser. On a headless machine use `node bin/nk.js profile login 1`. Verification can send a small billable inference request.
+2. Choose **Configure** on the account and set the absolute project path. An empty project field in the composer uses the account project. Select a model under **Models** if the default is unavailable.
+3. Start with one account. Choose **Review code** for an editable example, or write a task. **Run options** controls the role, model, project and Git isolation. Press Ctrl+Enter or Command+Enter to submit.
+4. Open the task in **History** for output, logs and a diff. Failed runs can retry or resume from a recorded checkpoint. **Stop all** cancels the current batch. New runs can start afterward.
 
-Повторный запуск безопасен: существующие профили, вход и история сессий сохраняются,
-недостающие аккаунты добавляются.
+For parallel work use a Git repository with at least one commit. With worktrees enabled, each run starts from committed HEAD on its own branch. Outside Git, tasks run directly in the project directory. Merge and rebase can commit local worktree changes under the profile identity. Review the diff first. Discard deletes the worktree and branch.
 
-## Быстрый старт
+Orchestration needs at least two usable accounts. The coordinating account uses the built-in hub MCP server to delegate and collect results. The quota display estimates usage from local records. Calibrate under Settings if it differs from your provider.
 
-Требования: **Node.js 22+** и **Kilo CLI** (`npm i -g @kilocode/cli`).
-Установщик проверит оба и предложит поставить Kilo, если его нет.
-
-| ОС | Установка | Запуск |
-| --- | --- | --- |
-| Windows | двойной клик `install.bat` | `platform/windows/launch.vbs` (без консоли) |
-| macOS | двойной клик `install.command` или `./install.sh` | `platform/macos/launch.command` |
-| Linux | `./install.sh` | `./platform/linux/launch.sh` |
-| Любая ОС | `node bin/install.js -n 3 -y` | `npm run launch` |
-
-### Запуск из терминала
-
-В корне репозитория выполните `node bin/nk.js install --accounts 2`.
-Чтобы заранее посмотреть план установки, добавьте `--dry-run`.
-Откройте новый терминал после обновления PATH. Если имя команды уже занято
-или выбран `--no-cli`, используйте `node bin/nk.js` вместо `nk` из корня проекта.
+## Command line
 
 ```sh
-nk profile list
-nk profile login 1
-nk start
-nk profile edit 1 --name "Разработка" --role code --project .
-nk profile edit 2 --name "Проверка" --role tester
+node bin/nk.js doctor
+node bin/nk.js profile list
+node bin/nk.js status
+node bin/nk.js task "Explain the latest commit without editing files" --agents account1
+node bin/nk.js tasks
+node bin/nk.js --help
 ```
 
-`--project .` указывает на текущий каталог. Команда редактирования работает
-через запущенный пульт и сохраняет только указанные поля. Для сброса модели
-используйте `--model default`. Статус «вход сохранён» означает, что данные
-входа есть на диске. Действительность сессии можно проверить в карточке аккаунта.
+Use **Settings → Run diagnostics** to check your installation. If Kilo is missing, set `KILO_CLI_BIN` to the absolute path of the JavaScript entry point `@kilocode/cli/bin/kilo` before starting. If authentication expires, sign in again and refresh Models. See [configuration and recovery](docs/PROGRESS.md).
 
-Kilohub бесплатен и не требует подписки. У внешних поставщиков моделей
-могут действовать собственные цены и лимиты.
+## Security
 
-Запуск: `bin/launch.js` — единая точка входа. Если пульт уже запущен, откроется он же;
-иначе сервер стартует в фоне и браузер открывается на **фактическом** порту
-(при занятом 4577 берётся следующий). Остановка — кнопка в панели, `Ctrl+C` или `nk stop`.
+Kilohub is for a trusted, single-user machine. Keep it on loopback. Anyone able to load the dashboard can control local tasks. Do not expose the port through an unauthenticated proxy.
 
-Первый вход: в панели у аккаунта без токена нажмите **«Войти»** — откроется
-`kilo auth login` в изолированном профиле; после входа пульт подхватывает токен сам.
+- Kilo runs with `--auto`, which approves operations outside explicit denials. Profiles separate configuration and sessions but share your OS permissions. Only run trusted tasks and projects. Use a separate OS account or VM for stronger isolation.
+- Providers can receive prompts and code, charge for usage or train on submitted data. Review provider terms. MCP packages run local commands. Inspect their sources before installation. Telegram notifications can send task details outside your machine.
+- Keep `profiles/`, `data/`, `projects/`, `worktrees/`, auth files and environment secrets private. Back up work and profiles before deleting accounts. Never publish logs or screenshots containing tokens or private code.
 
-## Интерфейс
+## Development
 
-Введите задачу, выберите исполнителей и нажмите **Запустить** или **Ctrl+Enter**.
-При первом открытии выбран один профиль. Кнопка **Параметры** открывает роль,
-модель, путь проекта, изоляцию Git и запуск через оркестратор. Результаты
-доступны в **Истории**, настройки профиля открываются в **Аккаунтах**.
-Клавиша **T** меняет тему, **N** возвращает к вводу задачи, **?** открывает справку.
-
-![Главный экран Kilohub в тёмной теме](docs/screenshots/workspace-dark-fcc37eb347.png)
-
-<details>
-<summary>Мобильная версия</summary>
-
-<img src="docs/screenshots/mobile-20c6308b74.png" width="390" alt="Выбор двух исполнителей и запуск задачи на телефоне">
-
-</details>
-
-## Как это устроено
-
-```mermaid
-flowchart TB
-    Browser["Браузер<br/>127.0.0.1:&lt;port&gt; + SSE"]
-    Server["core/server.js<br/>REST + SSE · X-NK-Token · single-instance lock"]
-    Scheduler["core/scheduler.js<br/>очередь: 1 задача на аккаунт"]
-    Supervisor["core/supervisor.js<br/>spawn Kilo CLI · JSON-события<br/>чекпоинты · ретраи · отмена"]
-    HubMCP["mcp/hub-mcp.js<br/>stdio MCP: hub_delegate / wait / result"]
-    CLI["Kilo CLI<br/>профиль accountN (XDG-изоляция)"]
-    GW["ai-gateway.kilo.ai<br/>модели · probe авторизации"]
-    Profiles[("profiles/accountN/<br/>auth.json · kilo.db · kilo.json")]
-
-    Browser --> Server
-    Server --> Scheduler --> Supervisor --> CLI
-    CLI --> HubMCP -->|HTTP + токен из файла| Server
-    Server --> GW
-    CLI --> Profiles
-```
-
-Ключевые решения:
-
-- **Токенами владеет Kilo CLI.** `profiles/accountN/data/kilo/auth.json` пишет и
-  обновляет сам Kilo; Kilohub только читает его (для probe и маскирования в логах)
-  и никогда не переписывает. Поэтому код Kilohub можно переписывать и переносить,
-  не теряя логины, — достаточно сохранить дерево `profiles/` или указать `NK_HOME`
-  на старый корень.
-- **Изоляция через окружение.** Каждый запуск Kilo получает свои `XDG_*_HOME` и
-  `GIT_CONFIG_GLOBAL`. Kilo запускается напрямую по бинарю (`node …/@kilocode/cli/bin/kilo`),
-  а не через глобальный шим — иначе он уйдёт в чужой домашний профиль.
-- **Состояние — атомарные JSON** в `data/` (tmp+rename, mode 600), а не БД:
-  один процесс-владелец, переживает рестарт, легко копируется.
-- **Проверка авторизации — реальным инференсом** (`max_tokens=1`): `GET /models`
-  возвращает 200 даже с мёртвым токеном и для проверки не годится.
-
-## Аккаунты и профили
-
-![Настройки профилей, квоты и очередь задач](docs/screenshots/accounts-3526d74190.png)
-
-- **Добавить:** завершите активные задачи, выполните `nk stop`, затем `nk profile add`
-  и `nk start`. Команда добавляет один профиль до максимума в 9 аккаунтов.
-  Для входа выполните `nk profile login N`, где N — новый номер.
-- **Удалить:** панель (карточка аккаунта → «Удалить профиль») или `nk profile rm N`. Флаг `--yes` отключает подтверждение.
-  Удаление профиля безвозвратно удаляет его токен и данные; профили со старшими
-  номерами сдвигаются вниз (`account3` становится `account2` и т.д.), их логины
-  сохраняются. Встроенная папка проекта переезжает в `projects/saved-accountN-…`.
-  Внешний репозиторий остаётся на месте. Пока на сдвигаемых аккаунтах есть активные задачи, удаление вернёт ошибку —
-  сначала остановите задачи. Последний профиль удалить нельзя.
-- **Починить:** `nk repair` (или кнопка в «Настройках») пересоздаёт конфиги,
-  git-идентичность, чинит пути в `kilo.db` и переустанавливает шиммы `kiloN`.
-  `nk doctor` только показывает диагноз.
-- **Удалить команды:** `nk uninstall` удаляет созданные этой установкой
-  команды `nk` и `kilo*`, оставляя данные. Для полного удаления сначала
-  остановите пульт и скопируйте нужные проекты, включая сохранённые.
-  Из корня проекта можно выполнить `node bin/nk.js uninstall --purge --yes`.
-  Команда дополнительно удаляет `profiles/`, `projects/`,
-  `worktrees/` и `data/` (код проекта не трогается).
-
-## CLI-справочник
-
-| Команда | Описание |
-| --- | --- |
-| `kilo` / `kilo1..kiloN` | Kilo CLI с профилем аккаунта из любой папки (`kilo` сначала спрашивает номер) |
-| `nk start` / `nk stop` | запуск / остановка пульта |
-| `nk status` | аккаунты, квоты, очередь |
-| `nk task "…" [--agents 1,3] [--role code] [--model …]` | задача аккаунтам |
-| `nk run --accounts all\|1,3` | прямая TUI-сессия Kilo без пульта и хаба |
-| `nk open <account>` | открыть TUI аккаунта в терминале |
-| `nk models [--refresh] [--free]` | каталог моделей; `--set`/`--apply` — пресеты |
-| `nk mcp list\|apply\|verify\|add\|remove` | MCP-серверы аккаунтов |
-| `nk quota <account> [--limit\|--offset\|--calibrate\|--clear]` | счётчик квоты |
-| `nk git <task> [diff\|merge\|rebase\|discard]` | работа с worktree задачи |
-| `nk doctor [--json]` / `nk repair` | диагностика и починка установки |
-| `nk install --accounts N` | установить или обновить при остановленном пульте |
-| `nk profile list [--json]` | показать настройки и наличие данных входа |
-| `nk profile add` | добавить профиль при остановленном пульте |
-| `nk profile login N` | войти через Kilo CLI |
-| `nk profile edit N --name Имя --role tester --no-worktree` | изменить настройки через пульт |
-| `nk profile rm N [--yes]` | удалить профиль с перенумерацией |
-| `nk uninstall [--purge --yes]` | снять шиммы; с `--purge` — удалить и данные |
-
-## Конфигурация
-
-Основные переменные окружения (значения по умолчанию — в `.env.example`):
-
-| Переменная | Назначение |
-| --- | --- |
-| `NK_HOME` | корень runtime-данных (`data/`, `profiles/`); по умолчанию — папка кода. Позволяет держать данные отдельно от кода и не перелогиниваться при замене кода. |
-| `NK_PORT` | порт пульта (по умолчанию 4577; при занятости берётся следующий) |
-| `NK_ACCOUNTS` | число аккаунтов (1..9), переопределяет `data/accounts.json` |
-| `NK_OPEN=0` | не открывать браузер автоматически (тесты, автоматизация) |
-| `KILO_CLI_BIN` | явный путь к бинарю Kilo CLI |
-| `NK_ENABLE_PROVIDERS=1` | экспериментальные провайдерные ключи (по умолчанию выключены) |
-
-## Безопасность
-
-- Сервер слушает только `127.0.0.1`; все API-вызовы требуют `X-NK-Token`
-  (32 случайных байта, файл mode 600, сравнение в постоянном времени),
-  проверяются `Host`/`Origin`, тело ограничено 2 МБ, на панель выставлен CSP.
-- Секреты маскируются в логах и никогда не отдаются в API/UI; файлы состояния — mode 600.
-- **Модель доверия — локальная и однопользовательская.** Защита агентов правилами
-  `permission` в `kilo.json` — best-effort, а не песочница: процесс Kilo работает
-  с правами пользователя, а токены лежат в profiles на диске. Не запускайте панель
-  на недоверенных задачах и не публикуйте порт наружу. Подробнее — в
-  [docs/DECISIONS.md](docs/DECISIONS.md).
-
-## Известные ограничения и статус проверки
-
-- **Изоляция best-effort:** Kilohub задаёт правила `permission` Kilo CLI, но не
-  изолирует процесс агента на уровне ОС; токены аккаунтов доступны процессу
-  агента. Для недоверенных задач нужны отдельный пользователь ОС, контейнер или VM.
-- **Telegram-уведомления экспериментальны:** проверены на тестовом стенде
-  (`core/telegram.js`, моки Bot API в тестах), на реальном боте не верифицированы.
-- **Проверки обновлённого интерфейса и CLI** выполнены на Linux с Node.js 22
-  и Chromium. Для интеграционных тестов использован тестовый Kilo CLI.
-  Реальные аккаунты, Windows и macOS в этом прогоне не проверялись.
-- Провайдеры аккаунтов выключены по умолчанию (`NK_ENABLE_PROVIDERS=1` для dev);
-  поиск `grep`/`glob`/`list` включается только через `NK_ALLOW_SEARCH_TOOLS=1`.
-
-## Разработка
-
-```bash
-npm ci            # зависимости разработки (eslint, playwright)
-npx playwright install chromium
-NK_FAKE_KILO=1 npm test  # интеграционные тесты на fake-kilo: API, задачи, квоты,
-                  # MCP, git, делегирование, безопасность, установщик.
-                  # Сеть и настоящие профили не затрагиваются, браузер
-                  # в тестах не открывается (NK_OPEN=0).
-node --test tests/profile-cli.test.js  # изолированная проверка CLI
-npm run test:ui   # Playwright UI-тесты (headless Chromium)
-npm run lint
-npm run smoke     # осторожнее: настоящий Kilo CLI и настоящие квоты
-```
-
-Структура репозитория:
-
-```text
-core/      сервер, планировщик, supervisor, квоты, модели, MCP, git, doctor
-bin/       CLI: launch, install, nk, kilo, setup, install-cli
-mcp/       hub-mcp — делегирование между аккаунтами по stdio MCP
-web/       панель: index.html + app.js + app.css (без сборки)
-platform/  платформенные оболочки Windows/macOS/Linux
-tests/     run-tests.js (fake-kilo), Playwright-спеки
-docs/      архитектурные решения и журналы разработки
-profiles/, data/, worktrees/, projects/   runtime (в .gitignore)
-```
-
-## Решение проблем
-
-| Симптом | Что сделать |
-| --- | --- |
-| «Kilo CLI не найден» | `npm i -g @kilocode/cli` или `KILO_CLI_BIN=/path/to/kilo` |
-| Аккаунт «нужен вход» после переноса папки | `nk doctor`, затем вход через панель; токены при переносе могли протухнуть — наличие файла ≠ валидность |
-| `Unexpected server error` у Kilo | `nk repair` (чинит пути в `kilo.db`) или перезапуск пульта |
-| Панель: «уже запущена» | второй экземпляр блокируется lock-файлом; это нормально |
-| `kiloN: command not found` | `nk repair` переустановит шиммы; откройте новый терминал, чтобы PATH обновился |
-| Всё сломалось после переезда | остановить пульт, `nk doctor` для диагноза, `nk repair` для типовых поломок |
-
-## Вклад и лицензия
-
-См. [CONTRIBUTING.md](CONTRIBUTING.md). Лицензия — [MIT](LICENSE).
+See the [test guide](docs/TEST_USAGE.md) for offline simulation, browser tests, live checks and the release archive. [Architecture](docs/DECISIONS.md) · [Changes](CHANGELOG.md) · [MIT license](LICENSE)

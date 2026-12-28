@@ -95,7 +95,7 @@ async function acquireInstanceLock() {
       pid = readLockPid();
     }
     if (pid && pid !== process.pid && pidAlive(pid) && !force) {
-      throw new Error(`Пульт уже запущен (pid ${pid}, файл ${LOCK_FILE}); второй экземпляр не стартует`);
+      throw new Error(`Kilohub is already running (pid ${pid}, file ${LOCK_FILE}); cannot start a second instance`);
     }
     if (!pid && !force) {
       // Still unreadable: don't stomp a just-created lock. Reclaim only
@@ -106,7 +106,7 @@ async function acquireInstanceLock() {
     }
     try { fs.rmSync(LOCK_FILE, { force: true }); } catch {}
   }
-  throw new Error(`Не удалось захватить файл блокировки ${LOCK_FILE} (повторите запуск позже)`);
+  throw new Error(`Could not acquire lock ${LOCK_FILE} (try again later)`);
 }
 
 function releaseInstanceLock() {
@@ -154,13 +154,13 @@ function readBody(req) {
     const chunks = [];
     req.on('data', d => {
       size += d.length;
-      if (size > 2 * 1024 * 1024) { reject(new Error('Тело запроса слишком большое')); req.destroy(); return; }
+      if (size > 2 * 1024 * 1024) { reject(new Error('Request body too large')); req.destroy(); return; }
       chunks.push(d);
     });
     req.on('end', () => {
       if (!chunks.length) return resolve({});
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-      catch (e) { reject(new Error('Некорректный JSON: ' + e.message)); }
+      catch (e) { reject(new Error('Invalid JSON: ' + e.message)); }
     });
     req.on('error', reject);
   });
@@ -224,19 +224,23 @@ async function snapshot() {
 }
 
 function broadcast(event) {
+  if (!sseClients.size) return;
+  if (event.type === 'task') event = { ...event, data: publicTask(event.data) };
   const line = 'data: ' + JSON.stringify(event) + '\n\n';
   for (const res of sseClients) {
+    // A stalled client can recover from the snapshot on reconnect.
+    if (res.writableLength > 1024 * 1024) {
+      sseClients.delete(res);
+      res.destroy();
+      continue;
+    }
     try { res.write(line); } catch { sseClients.delete(res); }
   }
 }
 
 function sendEvent(type, data) { broadcast({ type, data, at: Date.now() }); }
 
-/*
- * После открытия окна `kilo auth login` следим за mtime auth.json.
- * Пока файл не изменился — сетевых запросов нет. Как только изменился,
- * делаем один probe и снимаем наблюдение.
- */
+// After sign-in, probe only when the profile file changes.
 function watchLogin(aid) {
   if (loginWatch.has(aid)) return;
   const file = profilePaths(aid).auth;
@@ -253,7 +257,7 @@ function watchLogin(aid) {
         authState[aid] = r;
         sendEvent('auth', { [aid]: r });
         if (r.ok) { try { config.syncAgent(aid); } catch {} }
-        log.info(`Вход ${aid}: профиль обновлён, статус ${r.ok ? 'ok' : r.needLogin ? 'нужен вход' : 'не проверен'}`);
+        log.info(`Sign in ${aid}: profile updated, status ${r.ok ? 'ok' : r.needLogin ? 'sign in required' : 'unverified'}`);
       } catch (e) { log.warn('login watch ' + aid + ': ' + e.message); }
       return;
     }
@@ -270,7 +274,7 @@ function serveStatic(req, res, url) {
   const file = path.join(DIRS.web, name);
   let body;
   try { body = fs.readFileSync(file); }
-  catch { fail(res, 404, 'Файл не найден: ' + name); return true; }
+  catch { fail(res, 404, 'File not found: ' + name); return true; }
   const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream';
   if (name === 'index.html') {
     body = body.toString('utf8')
@@ -301,22 +305,20 @@ async function handleHub(req, res, url, body) {
   }
   if (sub === 'quota') {
     const a = url.searchParams.get('account') || caller;
-    if (!AGENT_IDS.includes(a)) return fail(res, 400, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(a)) return fail(res, 400, 'Unknown account');
     return json(res, 200, { ok: true, account: a, quota: quota.status(a) });
   }
   if (sub === 'delegate') {
     const prompt = String((body && body.prompt) || '').trim();
-    if (!prompt) return fail(res, 400, 'Пустой prompt');
-    if (prompt.length > 20000) return fail(res, 400, 'Задача слишком длинная (макс. 20 000 символов)');
-    // По умолчанию не раздаём задачи аккаунтам без валидного логина
-    // (например, account5 в текущей конфигурации).
+    if (!prompt) return fail(res, 400, 'Empty prompt');
+    if (prompt.length > 20000) return fail(res, 400, 'Task too long (max. 20 000 characters)');
     const loginOk = (a) => !authState[a] || !(authState[a].needLogin || authState[a].ok === false);
     let accounts = Array.isArray(body.accounts) && body.accounts.length
       ? body.accounts.filter(a => AGENT_IDS.includes(a))
       : AGENT_IDS.filter(a => a !== caller && loginOk(a));
     if (!accounts.length) accounts = AGENT_IDS.filter(a => a !== caller);
-    if (!accounts.length) return fail(res, 400, 'Нет доступных аккаунтов для делегирования');
-    if (supervisor.stopRequested()) return fail(res, 400, 'Остановлено по флагу STOP');
+    if (!accounts.length) return fail(res, 400, 'No accounts available for delegation');
+    if (supervisor.stopRequested()) return fail(res, 400, 'Stopped by flag STOP');
     const created = [];
     const active = S.agent(caller);
     let parentTaskId = body.parent || null;
@@ -324,8 +326,6 @@ async function handleHub(req, res, url, body) {
       const af = readJson(path.join(DIRS.active, (caller || '') + '.json'), null);
       parentTaskId = (af && af.taskId) || (active && active.lastTaskId) || null;
     }
-    // Дочерняя задача должна работать в том же проекте, что и родительская
-    // (оркестратор часто запущен на внешнем проекте, а не в projects/<account>).
     const parentTask = parentTaskId ? S.task(parentTaskId) : null;
     const parentProject = parentTask && parentTask.project ? parentTask.project : null;
     // Delegation limits: max task-tree depth and max number of children per parent.
@@ -345,11 +345,11 @@ async function handleHub(req, res, url, body) {
     };
     const newChildDepth = parentTask ? depthOf(parentTask) + 1 : 0;
     if (Number.isFinite(maxDepth) && newChildDepth > maxDepth) {
-      return fail(res, 400, `Превышен лимит глубины делегирования: ${newChildDepth} > ${maxDepth}`);
+      return fail(res, 400, `Delegation depth exceeded: ${newChildDepth} > ${maxDepth}`);
     }
     const existingChildren = parentTaskId ? S.get().tasks.filter(t => t.parentTask === parentTaskId).length : 0;
     if (Number.isFinite(maxCount) && existingChildren >= maxCount) {
-      return fail(res, 400, `Превышен лимит числа делегирований: ${existingChildren} >= ${maxCount}`);
+      return fail(res, 400, `Delegation count exceeded: ${existingChildren} >= ${maxCount}`);
     }
     for (const a of accounts) {
       const t = S.addTask({
@@ -363,14 +363,14 @@ async function handleHub(req, res, url, body) {
       });
       created.push({ id: t.id, account: a, status: t.status });
     }
-    log.info(`Оркестратор ${caller || '?'} делегировал ${created.length} задач(и)`);
+    log.info(`Orchestrator ${caller || '?'} delegated ${created.length} task(s)`);
     scheduler.tick().catch(() => {});
     return json(res, 200, { ok: true, tasks: created, accounts });
   }
   if (sub === 'result' || sub === 'status') {
     const tid = url.searchParams.get('id');
     const t = S.task(tid);
-    if (!t) return fail(res, 404, 'Задача не найдена');
+    if (!t) return fail(res, 404, 'Task not found');
     let details = null;
     if (t.worktreeDir && fs.existsSync(t.worktreeDir)) {
       try { details = await git.details(t); } catch {}
@@ -384,11 +384,11 @@ async function handleHub(req, res, url, body) {
     const tid = url.searchParams.get('id');
     const timeout = Math.min(300000, Math.max(1000, Number(url.searchParams.get('timeout')) || 120000));
     const t = S.task(tid);
-    if (!t) return fail(res, 404, 'Задача не найдена');
+    if (!t) return fail(res, 404, 'Task not found');
     const until = Date.now() + timeout;
     while (Date.now() < until) {
       const cur = S.task(tid);
-      if (!cur) return fail(res, 404, 'Задача исчезла');
+      if (!cur) return fail(res, 404, 'Task disappeared');
       if (['done', 'error', 'cancelled'].includes(cur.status)) {
         return json(res, 200, { ok: cur.status === 'done', task: publicTask(cur), output: cur.output || '', log: supervisor.tail(tid, 30000) });
       }
@@ -400,11 +400,11 @@ async function handleHub(req, res, url, body) {
   if (sub === 'cancel') {
     const tid = (body && body.id) || url.searchParams.get('id');
     const t = S.task(tid);
-    if (!t) return fail(res, 404, 'Задача не найдена');
-    const r = supervisor.cancel(tid, 'отменено оркестратором');
+    if (!t) return fail(res, 404, 'Task not found');
+    const r = supervisor.cancel(tid, 'cancelled by orchestrator');
     return json(res, 200, { ok: r.ok, task: publicTask(S.task(tid)) });
   }
-  return fail(res, 404, 'Неизвестный hub-метод');
+  return fail(res, 404, 'Unknown hub-method');
 }
 
 async function handleApi(req, res, url, body) {
@@ -417,7 +417,7 @@ async function handleApi(req, res, url, body) {
     const force = url.searchParams.get('refresh') === '1';
     const only = url.searchParams.get('agent');
     if (only) {
-      if (!AGENT_IDS.includes(only)) return fail(res, 400, 'Неизвестный аккаунт');
+      if (!AGENT_IDS.includes(only)) return fail(res, 400, 'Unknown account');
       const r = await auth.check(only, force);
       authState[only] = r;
       sendEvent('auth', { [only]: r });
@@ -454,7 +454,7 @@ async function handleApi(req, res, url, body) {
     const out = config.syncAll({ models: cat });
     const tests = {};
     for (const a of AGENT_IDS) {
-      try { tests[a] = await git.testCommit(a); } catch (e) { tests[a] = { ok: false, error: e.message }; }
+      try { tests[a] = await git.verifyIdentity(a); } catch (e) { tests[a] = { ok: false, error: e.message }; }
     }
     writeJson(path.join(DIRS.data, 'git-tests.json'), { at: Date.now(), tests });
     return json(res, 200, { ok: true, configs: out, git: tests });
@@ -514,7 +514,7 @@ async function handleApi(req, res, url, body) {
   const isProviderApi = p === '/api/providers' || p.startsWith('/api/providers/')
     || /^\/api\/agents\/[a-z0-9]+\/providers(?:\/|$)/.test(p);
   if (isProviderApi && !providers.enabled()) {
-    return fail(res, 404, 'Провайдеры отключены в этой версии');
+    return fail(res, 404, 'Providers disabled in this version');
   }
   if (p === '/api/providers' && method === 'GET') {
     return json(res, 200, { ok: true, providers: providers.listProviders() });
@@ -528,7 +528,7 @@ async function handleApi(req, res, url, body) {
   if (p.match(/^\/api\/providers\/([a-z0-9-]+)$/) && method === 'GET') {
     const id = p.match(/^\/api\/providers\/([a-z0-9-]+)$/)[1];
     const p = providers.getProvider(id);
-    if (!p) return fail(res, 404, 'Провайдер не найден');
+    if (!p) return fail(res, 404, 'Provider not found');
     return json(res, 200, { ok: true, provider: { ...p, key: null } });
   }
   if (p.match(/^\/api\/providers\/([a-z0-9-]+)$/) && (method === 'POST' || method === 'PATCH')) {
@@ -544,12 +544,12 @@ async function handleApi(req, res, url, body) {
   // Account-Provider bindings
   if (p.match(/^\/api\/agents\/([a-z0-9]+)\/providers$/) && method === 'GET') {
     const aid = p.match(/^\/api\/agents\/([a-z0-9]+)\/providers$/)[1];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     return json(res, 200, { ok: true, bindings: providers.getBindings(aid) });
   }
   if (p.match(/^\/api\/agents\/([a-z0-9]+)\/providers$/) && method === 'POST') {
     const aid = p.match(/^\/api\/agents\/([a-z0-9]+)\/providers$/)[1];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     try {
       const id = providers.addBinding(aid, body);
       config.syncAgent(aid, {});
@@ -559,7 +559,7 @@ async function handleApi(req, res, url, body) {
   if (p.match(/^\/api\/agents\/([a-z0-9]+)\/providers\/([a-z0-9-]+)$/) && (method === 'POST' || method === 'PATCH')) {
     const m = p.match(/^\/api\/agents\/([a-z0-9]+)\/providers\/([a-z0-9-]+)$/);
     const aid = m[1], bid = m[2];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     try {
       providers.updateBinding(aid, bid, body);
       config.syncAgent(aid, {});
@@ -569,7 +569,7 @@ async function handleApi(req, res, url, body) {
   if (p.match(/^\/api\/agents\/([a-z0-9]+)\/providers\/([a-z0-9-]+)$/) && method === 'DELETE') {
     const m = p.match(/^\/api\/agents\/([a-z0-9]+)\/providers\/([a-z0-9-]+)$/);
     const aid = m[1], bid = m[2];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     providers.deleteBinding(aid, bid);
     config.syncAgent(aid, {});
     return json(res, 200, { ok: true });
@@ -582,14 +582,14 @@ async function handleApi(req, res, url, body) {
   if (p.match(/^\/api\/agents\/([a-z0-9]+)\/providers\/([a-z0-9-]+)\/verify$/) && method === 'POST') {
     const m = p.match(/^\/api\/agents\/([a-z0-9]+)\/providers\/([a-z0-9-]+)\/verify$/);
     const aid = m[1], bid = m[2];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     const r = await providers.verifyKey(aid, bid);
     return json(res, 200, r);
   }
   // Resolve provider config for account (used by config sync)
   if (p.match(/^\/api\/agents\/([a-z0-9]+)\/provider-config$/) && method === 'GET') {
     const aid = p.match(/^\/api\/agents\/([a-z0-9]+)\/provider-config$/)[1];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     const config = providers.getProviderConfigForAccount(aid);
     // Never expose the decrypted key through the API.
     const safe = config ? {
@@ -606,7 +606,7 @@ async function handleApi(req, res, url, body) {
   const agentMatch = p.match(/^\/api\/agents\/([a-z0-9]+)(?:\/([a-z-]+))?$/);
   if (agentMatch) {
     const aid = agentMatch[1];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     const action = agentMatch[2];
     if (action === 'tui' && method === 'POST') {
       const r = terminal.open(aid, body || {});
@@ -618,7 +618,7 @@ async function handleApi(req, res, url, body) {
       return json(res, r.ok ? 200 : 500, r);
     }
     if (action === 'test-git' && method === 'POST') {
-      const r = await git.testCommit(aid);
+      const r = await git.verifyIdentity(aid);
       const all = readJson(path.join(DIRS.data, 'git-tests.json'), { at: 0, tests: {} });
       all.tests[aid] = r; all.at = Date.now();
       writeJson(path.join(DIRS.data, 'git-tests.json'), all);
@@ -628,8 +628,8 @@ async function handleApi(req, res, url, body) {
       const num = accountNumber(aid);
       const blocking = (S.get().tasks || []).filter(t =>
         ['queued', 'running'].includes(t.status) && (accountNumber(t.account) || 0) >= num);
-      if (blocking.length) return fail(res, 409, 'Есть активные задачи на этом или старших аккаунтах. Отмени/останови их и попробуй снова.');
-      if (S.agent(aid) && S.agent(aid).status === 'working') return fail(res, 409, 'Аккаунт сейчас работает');
+      if (blocking.length) return fail(res, 409, 'This account or a later account has active tasks. Stop them first.');
+      if (S.agent(aid) && S.agent(aid).status === 'working') return fail(res, 409, 'Account busy');
       let r;
       try { r = profiles.removeProfile(aid, { state: S.get() }); }
       catch (e) { return fail(res, 400, e.message); }
@@ -646,14 +646,14 @@ async function handleApi(req, res, url, body) {
       const patch = {};
       if (body?.name !== undefined) {
         if (typeof body.name !== 'string' || body.name.length > 48 || /[\r\n\t]/.test(body.name)) {
-          return fail(res, 400, 'Имя должно занимать одну строку до 48 символов');
+          return fail(res, 400, 'Name must be one line, up to 48 characters');
         }
         patch.name = body.name.trim();
       }
       for (const k of ['role', 'model', 'variant', 'worktree']) if (k in (body || {})) patch[k] = body[k];
       if ('project' in (body || {})) {
         const dir = path.resolve(String(body.project));
-        if (!dir) return fail(res, 400, 'Пустой путь проекта');
+        if (!dir) return fail(res, 400, 'Empty project path');
         ensureDir(dir);
         patch.project = dir;
       }
@@ -662,13 +662,13 @@ async function handleApi(req, res, url, body) {
       S.saveNow();
       return json(res, 200, { ok: true, agent: { ...S.publicAgent(S.agent(aid)), quota: quota.status(aid) } });
     }
-    return fail(res, 405, 'Метод не поддерживается');
+    return fail(res, 405, 'Method not allowed');
   }
 
   const quotaMatch = p.match(/^\/api\/quota\/([a-z0-9]+)$/);
   if (quotaMatch && method === 'POST') {
     const aid = quotaMatch[1];
-    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Неизвестный аккаунт');
+    if (!AGENT_IDS.includes(aid)) return fail(res, 404, 'Unknown account');
     const action = body.action;
     let r;
     if (action === 'set-limit') r = await quota.setLimit(aid, body.value);
@@ -678,7 +678,7 @@ async function handleApi(req, res, url, body) {
     else if (action === 'calibrate') r = await quota.calibrate(aid, body.value);
     else if (action === 'reset') r = await quota.resetCounter(aid);
     else if (action === 'clear') r = await quota.clearLimit(aid);
-    else return fail(res, 400, 'Неизвестное действие квоты');
+    else return fail(res, 400, 'Unknown quota action');
     S.saveNow();
     return json(res, 200, { ok: true, quota: r });
   }
@@ -708,9 +708,10 @@ async function handleApi(req, res, url, body) {
 
   if (p === '/api/tasks' && method === 'POST') {
     const prompt = String(body.prompt || '').trim();
-    if (!prompt) return fail(res, 400, 'Введи задачу');
-    if (prompt.length > 20000) return fail(res, 400, 'Задача слишком длинная (макс. 20 000 символов)');
+    if (!prompt) return fail(res, 400, 'Enter a task');
+    if (prompt.length > 20000) return fail(res, 400, 'Task too long (max. 20 000 characters)');
     const mode = body.mode || 'copy';
+    if (mode === 'orchestrator' && body.orchestrator && !AGENT_IDS.includes(body.orchestrator)) return fail(res, 400, 'Unknown orchestrator');
     const project = body.project ? path.resolve(String(body.project)) : null;
     if (project) ensureDir(project);
     if (mode === 'orchestrator') {
@@ -721,12 +722,12 @@ async function handleApi(req, res, url, body) {
         project: project || S.agent(orch).project, worktree: !!body.worktree,
         status: 'queued', source: 'ui-orchestrator', createdBy: 'ui'
       });
-      log.info(`Оркестратор ${orch} получил задачу ${t.id}`);
+      log.info(`Orchestrator ${orch} received a task ${t.id}`);
       scheduler.tick().catch(() => {});
       return json(res, 200, { ok: true, tasks: [publicTask(t)] });
     }
-    let accounts = Array.isArray(body.accounts) ? body.accounts.filter(a => AGENT_IDS.includes(a)) : [];
-    if (!accounts.length) accounts = AGENT_IDS.slice();
+    if (body.accounts !== undefined && (!Array.isArray(body.accounts) || !body.accounts.length || body.accounts.some(a => !AGENT_IDS.includes(a)))) return fail(res, 400, 'Choose valid accounts');
+    const accounts = [...new Set(body.accounts || AGENT_IDS)];
     const created = [];
     for (const a of accounts) {
       const t = S.addTask({
@@ -737,7 +738,7 @@ async function handleApi(req, res, url, body) {
       });
       created.push(publicTask(t));
     }
-    log.info(`Создано задач: ${created.length} (${accounts.join(', ')})`);
+    log.info(`Tasks created: ${created.length} (${accounts.join(', ')})`);
     scheduler.tick().catch(() => {});
     return json(res, 200, { ok: true, tasks: created });
   }
@@ -745,7 +746,7 @@ async function handleApi(req, res, url, body) {
   // Emergency stop: write data/STOP flag and cancel running/queued tasks.
   if (p === '/api/stop' && method === 'POST') {
     supervisor.requestStop();
-    const r = supervisor.cancelAll('Стоп всё');
+    const r = supervisor.cancelAll('Stop all');
     return json(res, 200, { ok: true, ...r });
   }
   if (p === '/api/stop' && method === 'DELETE') {
@@ -753,8 +754,7 @@ async function handleApi(req, res, url, body) {
     return json(res, 200, { ok: true, stop: false });
   }
   if (p === '/api/tasks/stop-all' && method === 'POST') {
-    const r = supervisor.cancelAll('Стоп всё');
-    supervisor.requestStop();
+    const r = supervisor.cancelAll('Stop all');
     return json(res, 200, { ok: true, ...r });
   }
 
@@ -763,13 +763,17 @@ async function handleApi(req, res, url, body) {
     const tid = decodeURIComponent(taskMatch[1]);
     const action = taskMatch[2];
     const t = S.task(tid);
-    if (!t) return fail(res, 404, 'Задача не найдена');
+    if (!t) return fail(res, 404, 'Task not found');
+    if (['merge', 'rebase', 'discard'].includes(action) && method === 'POST' &&
+        (['queued', 'running'].includes(t.status) || t.discardedAt)) {
+      return fail(res, 409, 'Worktree is active or already removed');
+    }
     if (action === 'cancel' && method === 'POST') {
-      const r = supervisor.cancel(tid, 'отменено из панели');
+      const r = supervisor.cancel(tid, 'cancelled from dashboard');
       return json(res, 200, { ok: r.ok, task: publicTask(S.task(tid)) });
     }
     if (action === 'retry' && method === 'POST') {
-      if (['queued', 'running'].includes(t.status)) return fail(res, 400, 'Задача ещё не завершена');
+      if (['queued', 'running'].includes(t.status)) return fail(res, 400, 'Task still in progress');
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
@@ -798,11 +802,12 @@ async function handleApi(req, res, url, body) {
     }
     if (action === 'discard' && method === 'POST') {
       const r = await git.discard(t);
+      if (!r.ok) return json(res, 409, r);
       S.updateTask(tid, { discardedAt: Date.now(), mergeState: 'discarded' });
       return json(res, 200, r);
     }
     if (action === 'retry-step' && method === 'POST') {
-      if (t.status !== 'error') return fail(res, 400, 'Можно повторить только упавшую задачу');
+      if (t.status !== 'error') return fail(res, 400, 'Only failed tasks can be retried');
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
@@ -813,7 +818,7 @@ async function handleApi(req, res, url, body) {
       return json(res, 200, { ok: true, task: publicTask(nt) });
     }
     if (action === 'continue-from' && method === 'POST') {
-      if (t.status !== 'error') return fail(res, 400, 'Можно продолжить только упавшую задачу');
+      if (t.status !== 'error') return fail(res, 400, 'Only failed tasks can resume');
       const requested = body && body.step !== undefined ? Number(body.step) : NaN;
       const step = Number.isFinite(requested) ? Math.max(0, requested) : (Number(t.checkpointStep) || 0);
       const nt = S.addTask({
@@ -826,23 +831,23 @@ async function handleApi(req, res, url, body) {
       return json(res, 200, { ok: true, task: publicTask(nt) });
     }
     if (action === 'skip-step' && method === 'POST') {
-      if (t.status !== 'error') return fail(res, 400, 'Можно пропустить шаг только в упавшей задаче');
+      if (t.status !== 'error') return fail(res, 400, 'Only failed tasks can skip steps');
       const step = Math.max(0, Number(t.checkpointStep) || 0) + 1;
-      S.updateTask(tid, { status: 'skipped', error: 'Шаг пропущен пользователем', endedAt: Date.now() });
+      S.updateTask(tid, { status: 'skipped', error: 'Step skipped by user', endedAt: Date.now() });
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
         source: t.source, createdBy: 'ui', retryOf: t.id,
         checkpointStep: step, checkpointData: t.checkpointData || null,
-        note: 'шаг ' + step + ' пропущен'
+        note: 'step ' + step + ' skipped'
       });
       scheduler.tick().catch(() => {});
       return json(res, 200, { ok: true, task: publicTask(nt) });
     }
     if (action === 'change-model-retry' && method === 'POST') {
-      if (t.status !== 'error') return fail(res, 400, 'Можно сменить модель только в упавшей задаче');
+      if (t.status !== 'error') return fail(res, 400, 'Only failed tasks can switch models');
       const model = body.model, variant = body.variant;
-      if (!model) return fail(res, 400, 'Укажи модель');
+      if (!model) return fail(res, 400, 'Specify a model');
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model, variant,
         project: t.project, worktree: t.worktree, status: 'queued',
@@ -853,8 +858,8 @@ async function handleApi(req, res, url, body) {
       return json(res, 200, { ok: true, task: publicTask(nt) });
     }
     if (action === 'stop' && method === 'POST') {
-      if (!['running', 'queued'].includes(t.status)) return fail(res, 400, 'Задача не выполняется');
-      const r = supervisor.cancel(tid, 'остановлено пользователем');
+      if (!['running', 'queued'].includes(t.status)) return fail(res, 400, 'Task is not running');
+      const r = supervisor.cancel(tid, 'stopped by user');
       return json(res, 200, { ok: r.ok, task: publicTask(S.task(tid)) });
     }
     if (!action && method === 'GET') {
@@ -862,7 +867,7 @@ async function handleApi(req, res, url, body) {
       if (t.worktreeDir && fs.existsSync(t.worktreeDir)) { try { details = await git.details(t); } catch {} }
       return json(res, 200, { ok: true, task: publicTask(t), git: details, log: supervisor.tail(tid, 60000) });
     }
-    return fail(res, 405, 'Метод не поддерживается');
+    return fail(res, 405, 'Method not allowed');
   }
 
   if (p === '/api/settings' && method === 'POST') {
@@ -877,19 +882,19 @@ async function handleApi(req, res, url, body) {
     setTimeout(() => shutdown('api'), 300);
     return;
   }
-  return fail(res, 404, 'Неизвестный метод API: ' + p);
+  return fail(res, 404, 'Unknown method API: ' + p);
 }
 
 async function route(req, res) {
   const started = Date.now();
   let url;
   try { url = new URL(req.url, 'http://127.0.0.1:' + actualPort); }
-  catch { return fail(res, 400, 'Некорректный URL'); }
+  catch { return fail(res, 400, 'Invalid URL'); }
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
-  if (!isLocalHost(req.headers.host)) return fail(res, 403, 'Разрешены только localhost-запросы');
+  if (!isLocalHost(req.headers.host)) return fail(res, 403, 'Only allowed localhost-requests');
   const origin = req.headers.origin;
-  if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return fail(res, 403, 'Чужой Origin');
+  if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return fail(res, 403, 'Untrusted Origin');
 
   if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
     if (serveStatic(req, res, url)) return;
@@ -899,7 +904,7 @@ async function route(req, res) {
     return json(res, 200, { ok: true, version: VERSION, uptime: Date.now() - STARTED, port: actualPort, pid: process.pid });
   }
   if (url.pathname === '/api/events') {
-    if (!authorized(req, url)) return fail(res, 401, 'Нужен токен');
+    if (!authorized(req, url)) return fail(res, 401, 'Token required');
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -915,8 +920,8 @@ async function route(req, res) {
     req.on('close', () => { clearInterval(ping); sseClients.delete(res); });
     return;
   }
-  if (!url.pathname.startsWith('/api/')) return fail(res, 404, 'Не найдено');
-  if (!authorized(req, url)) return fail(res, 401, 'Нужен токен пульта');
+  if (!url.pathname.startsWith('/api/')) return fail(res, 404, 'Not found');
+  if (!authorized(req, url)) return fail(res, 401, 'Hub token required');
   let body = {};
   if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
     try { body = await readBody(req); }
@@ -927,7 +932,7 @@ async function route(req, res) {
     await handleApi(req, res, url, body);
   } catch (e) {
     log.error('API ' + url.pathname + ': ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
-    if (!res.headersSent) fail(res, 500, (e && e.message) || 'Внутренняя ошибка');
+    if (!res.headersSent) fail(res, 500, (e && e.message) || 'Internal error');
   } finally {
     if (process.env.NK_DEBUG === '1') log.debug(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`);
   }
@@ -943,8 +948,8 @@ function startBootstrap() {
   try {
     const repaired = kiloDb.repairProfiles(AGENT_IDS, { busyTimeout: 500 });
     for (const a of AGENT_IDS) {
-      if (repaired[a] && repaired[a].changed) log.info('Пути kilo.db обновлены для ' + a);
-      else if (repaired[a] && repaired[a].error) log.warn('Не удалось проверить kilo.db ' + a + ': ' + repaired[a].error);
+      if (repaired[a] && repaired[a].changed) log.info('Paths kilo.db updated for ' + a);
+      else if (repaired[a] && repaired[a].error) log.warn('Could not verify kilo.db ' + a + ': ' + repaired[a].error);
     }
   } catch (e) { log.warn('repair kilo.db: ' + e.message); }
   // defaults for new state
@@ -952,35 +957,12 @@ function startBootstrap() {
   if (!s.settings.port) s.settings.port = Number(process.env.NK_PORT) || 4577;
   S.saveNow();
   auth.checkAll(false).then(r => { authState = r; sendEvent('auth', r); }).catch(() => {});
-  models.get(false).then(cat => {
-    let changed = false;
-    for (const a of AGENT_IDS) {
-      const ag = S.agent(a);
-      if (!ag.model) {
-        const p = models.resolvePreset(cat.models, 'code');
-        if (p.available) { ag.model = p.model; ag.variant = p.variant; changed = true; }
-      }
-    }
-    if (changed) S.saveNow();
-    config.syncAll({ models: cat });
-  }).catch(e => log.warn('bootstrap models: ' + e.message));
-  quota.startPolling(4000);
+  quota.startPolling(15000);
   supervisor.restorePendingRetries();
   scheduler.start();
   setInterval(() => { auth.checkAll(false).then(r => { authState = r; sendEvent('auth', r); }).catch(() => {}); }, 5 * 60 * 1000).unref();
-  setInterval(() => { quota.refreshAll(false).catch(() => {}); }, 30000).unref();
-  // git identity smoke test once per day
-  const gt = readJson(path.join(DIRS.data, 'git-tests.json'), null);
-  if (!gt || !gt.at || Date.now() - gt.at > 24 * 3600 * 1000) {
-    setTimeout(async () => {
-      const tests = {};
-      for (const a of AGENT_IDS) {
-        try { tests[a] = await git.testCommit(a); } catch (e) { tests[a] = { ok: false, error: e.message }; }
-      }
-      writeJson(path.join(DIRS.data, 'git-tests.json'), { at: Date.now(), tests });
-      sendEvent('git-tests', tests);
-    }, 5000);
-  }
+
+
 }
 
 function listen(port, attempt) {
@@ -1002,7 +984,7 @@ function listen(port, attempt) {
 async function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
-  log.info('Остановка пульта: ' + reason);
+  log.info('Stopping Kilohub: ' + reason);
   // 1) stop accepting new tasks, then cancel running ones (child trees).
   scheduler.stop();
   supervisor.killAll();
@@ -1076,7 +1058,7 @@ async function main() {
     }
     // A live pid wins even if /api/health is slow: never start a second server.
     if (alive) {
-      console.log(`Пульт уже запущен: http://127.0.0.1:${existing.port}` + (health ? ` (pid ${existing.pid}, v${health.version})` : ` (pid ${existing.pid}, health недоступен)`));
+      console.log(`Kilohub is already running: http://127.0.0.1:${existing.port}` + (health ? ` (pid ${existing.pid}, v${health.version})` : ` (pid ${existing.pid}, health unavailable)`));
       if (wantOpen) openBrowser('http://127.0.0.1:' + existing.port);
       process.exit(0);
     }
@@ -1086,11 +1068,22 @@ async function main() {
   const desired = Number(process.env.NK_PORT) || Number((S.get().settings || {}).port) || 4577;
   const { port } = await listen(desired, 0);
   writeJson(SERVER_FILE, { port, pid: process.pid, url: 'http://127.0.0.1:' + port, startedAt: STARTED, version: VERSION });
-  // rewrite hub MCP port if it changed
-  try { config.syncAll({ models: await models.get(false) }); } catch {}
+  // Write the bound port into MCP configuration, including port fallback.
+  models.get(false).then(cat => {
+    let changed = false;
+    for (const a of AGENT_IDS) {
+      const ag = S.agent(a);
+      if (!ag.model) {
+        const p = models.resolvePreset(cat.models, 'code');
+        if (p.available) { ag.model = p.model; ag.variant = p.variant; changed = true; }
+      }
+    }
+    if (changed) S.saveNow();
+    config.syncAll({ models: cat });
+  }).catch(e => log.warn('bootstrap models: ' + e.message));
   const url = 'http://127.0.0.1:' + port;
-  log.info(`Kilohub v${VERSION} слушает ${url}`);
-  log.info('Профили: ' + AGENT_IDS.join(', '));
+  log.info(`Kilohub v${VERSION} listening on ${url}`);
+  log.info('Profiles: ' + AGENT_IDS.join(', '));
   console.log('\n  Kilohub  ' + url + '\n');
   if (wantOpen) openBrowser(url);
   process.on('SIGINT', () => shutdown('SIGINT'));
@@ -1115,12 +1108,12 @@ function openBrowser(url) {
     }
     const c = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
     c.unref();
-  } catch (e) { log.warn('Не удалось открыть браузер: ' + e.message); }
+  } catch (e) { log.warn('Could not open browser: ' + e.message); }
 }
 
 if (require.main === module) main().catch(e => {
   releaseInstanceLock();
-  console.error('Не удалось запустить Kilohub: ' + e.message);
+  console.error('Could not start Kilohub: ' + e.message);
   try { log.error('start: ' + (e.stack || e.message)); } catch {}
   process.exit(1);
 });

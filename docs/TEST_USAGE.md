@@ -1,20 +1,41 @@
-# Kilohub — учёт использованных запросов (TEST_USAGE.md)
+# Development and validation
 
-Документируем каждый реальный запрос к ai-gateway.kilo.ai (инференс), расходующий квоту аккаунта.
+Use a current Node.js 22 LTS patch or newer. Run from the checkout root.
 
-## Сессия 2026-11-27 (второй агент)
+```sh
+npm ci
+npm run lint
+node --test tests/profile-cli.test.js
+npm test
+npx playwright install chromium
+npm run test:ui
+npm run check:release
+npm audit --audit-level=high
+```
 
-| Время (UTC) | Аккаунт | Действие | HTTP | Код | Заметка |
-|-------------|---------|----------|------|-----|---------|
-| 07:35       | account1 | Ручная проверка (`fetch /chat/completions max_tokens=1`) | 401 | INVALID_TOKEN | До этого токен считался рабочим; сейчас недействителен |
-| 07:53       | account1..5 | Автопроверка при старте пульта (`auth.checkAll(false)`) | 5×401 | INVALID_TOKEN | 5 probe-запросов, по одному на аккаунт |
+If the browser CDN is unavailable, use an installed Chromium with `KILOHUB_CHROMIUM=/usr/bin/chromium npm run test:ui`. This disables video recording and keeps failure screenshots.
 
-**Итого:** 6 запросов на инференс (все 401 — токены недействительны).  
-fake-kilo тесты (`npm test` — 199/199) не ходят в сеть, не учитываются.
+The integration suite starts local servers, creates disposable Git repositories and simulates the CLI, gateway and Telegram. The UI suite uses a single Chromium worker. The suites reset their own homes under `data/_test-home` and `data/_ui-test-home`. Do not use those paths for personal data or run two copies of the same suite concurrently.
 
-## Файлы для контроля
-- `data/auth-probes.json` — общий счётчик: `total=5` (только автопроверка; ручная не пишется сюда).
-- `data/auth-status.json` — кэш результатов (переживает перезапуск).
-- Логи пульта в `data/logs/hub-YYYY-MM-DD.log` — уровни INFO/WARN для входа.
+## Local simulation
 
-> ⚠️ Каждый запуск пульта делает 5 probe (по одному на профиль). При частоте рестартов — учитывайте.
+On a POSIX shell, start an isolated dashboard without signing in.
+
+```sh
+NK_HOME="$(mktemp -d)" NK_FAKE_KILO=1 NK_FAKE_MODELS=1 NK_NO_TERMINAL=1 npm start
+```
+
+Check the printed address and request `/api/health`. Confirm the response has `ok` set to true. Submit a task, check the status transition in History and open the output. Simulation exercises scheduling and rendering without paid inference. Stop with Ctrl+C.
+
+## Live checks
+
+Run `npm run smoke` only in a separate test home with Kilo CLI installed, at least three authenticated test profiles and no active dashboard. This sends live requests, may incur charges, creates temporary access-control canaries and writes a report under `data/`. Use disposable project folders. Review the report before making live compatibility claims.
+
+## Packaging
+
+Node serves the source files directly. There is no transpiler or production dependency installation. The release workflow packages the Git tree and verifies that local state and credentials are absent. To build a local Linux archive from a committed revision, run the following.
+
+```sh
+git archive --format=tar.gz --prefix=kilohub/ -o /tmp/kilohub.tar.gz HEAD
+tar -tzf /tmp/kilohub.tar.gz
+```

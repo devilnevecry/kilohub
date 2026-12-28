@@ -38,3 +38,7 @@ Thumbs.db
 
 # Local QA captures. Published images live in docs/screenshots/.
 docs/qa/
+
+# Local browser reports and traces
+playwright-report/
+blob-report/

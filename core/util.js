@@ -41,7 +41,7 @@ function slug(s, max) {
 
 function truncate(s, n) {
   s = String(s == null ? '' : s);
-  return s.length <= n ? s : s.slice(0, n) + '\n… [обрезано ' + (s.length - n) + ' симв.]';
+  return s.length <= n ? s : s.slice(0, n) + '\n… [truncated ' + (s.length - n) + ' characters.]';
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }

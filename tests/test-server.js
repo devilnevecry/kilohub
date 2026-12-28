@@ -1,6 +1,5 @@
 'use strict';
-/* Изолированный сервер для Playwright-тестов: fake-kilo + временный HOME.
- * Реальный HOME пользователя и реальные профили Kilo NEVER не трогаются. */
+/* Playwright uses a temporary home and a simulated CLI. */
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -70,10 +69,10 @@ async function start(opts) {
   const tokenFile = path.join(HOME, 'data', 'hub.token');
   if (!fs.existsSync(tokenFile)) {
     log('SERVER LOGS (last 2000 chars):', logs.slice(-2000));
-    throw new Error('Тестовый сервер не стартовал за 60с. Последние логи: ' + logs.slice(-1000));
+    throw new Error('Test server startup timed out after 60 seconds. Recent logs: ' + logs.slice(-1000));
   }
   token = fs.readFileSync(tokenFile, 'utf8').trim();
-  log('Server started, token:', token.slice(0,8)+'...');
+  log('Server ready');
   return { base, token, home: HOME };
 }
 

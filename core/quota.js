@@ -120,8 +120,8 @@ function notifyWarnings(aid, st) {
     S.save();
     for (const lvl of crossed) {
       const msg = lvl === 100
-        ? `${aid}: лимит исчерпан (${st.used}/${st.limit})`
-        : `${aid}: израсходовано ${lvl}% квоты (${st.used}/${st.limit})`;
+        ? `${aid}: quota exhausted (${st.used}/${st.limit})`
+        : `${aid}: used ${lvl}% quota (${st.used}/${st.limit})`;
       log.warn(msg);
       S.emit('quota-warning', { agent: aid, level: lvl, ...st });
     }
@@ -131,6 +131,10 @@ function notifyWarnings(aid, st) {
 async function refresh(aid, force) {
   const a = S.agent(aid);
   const st = status(aid, force);
+  // Skip writes and SSE broadcasts when the sampled quota has not changed.
+  const live = a.quota.live;
+  if (!force && live && a.quota.lastWindowStart === st.windowStart &&
+      Object.keys(live).every(key => live[key] === st[key])) return st;
   // new window: clear limit and warnings
   const prevStart = a.quota.lastWindowStart;
   if (prevStart && prevStart !== st.windowStart) {
@@ -175,7 +179,7 @@ function markLimit(aid, retryAfterSec, reason) {
   const until = Math.max(Date.now() + (Number(retryAfterSec) || 0) * 1000, st.used >= st.limit ? st.resetAt : 0);
   a.quota.limitedUntil = Math.max(Number(a.quota.limitedUntil) || 0, until);
   S.save();
-  log.warn(`${aid}: получен лимит (${reason || '429'}), до ${new Date(a.quota.limitedUntil).toLocaleString('ru-RU')}`);
+  log.warn(`${aid}: rate limited (${reason || '429'}), until ${new Date(a.quota.limitedUntil).toLocaleString('ru-RU')}`);
   S.emit('quota-limit', { agent: aid, until: a.quota.limitedUntil, reason: reason || '429' });
   try {
     require('./telegram').notify('quota_exhausted', {
@@ -229,7 +233,7 @@ function calibrate(aid, realRemaining) {
   a.quota.calibration = { at: Date.now(), realRemaining: real, measured, offset: newOffset };
   a.quota.warnings = {};
   S.save();
-  log.info(`${aid}: калибровка квоты, реальный остаток ${real}, offset ${newOffset}`);
+  log.info(`${aid}: quota calibration, actual remaining ${real}, offset ${newOffset}`);
   return refresh(aid, true);
 }
 
@@ -241,7 +245,7 @@ function resetCounter(aid) {
   a.quota.warnings = {};
   a.quota.limitedUntil = null;
   S.save();
-  log.info(`${aid}: счётчик квоты сброшен вручную`);
+  log.info(`${aid}: quota counter reset manually`);
   return refresh(aid, true);
 }
 

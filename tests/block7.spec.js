@@ -56,7 +56,7 @@ test.describe('Block 7: bug-fix regressions (isolated HOME)', () => {
     expect(src).toContain('if (!state.drawer) { d.hidden = true;');
   });
 
-  test('ASCII background reuses the canvas without continuous drawing', async ({ page }) => {
+  test('Landscape artwork reuses the canvas without continuous drawing', async ({ page }) => {
     await page.goto(ts.getBase());
     await page.click('.top-actions [data-modal="settings"]');
     const canvas = page.locator('#asciiCanvas');
@@ -85,9 +85,9 @@ test.describe('Block 7: bug-fix regressions (isolated HOME)', () => {
     await page.waitForSelector('.task-row', { timeout: 15000 });
     const row = page.locator('.task-row', { hasText: 'overload check' }).first();
     await row.waitFor({ timeout: 15000 });
-    expect(await row.locator('.task-overload').innerText()).toContain('Бесплатная модель перегружена у провайдера');
+    expect(await row.locator('.task-overload').innerText()).toContain('This free model is busy');
     await row.click();
     await page.waitForSelector('#drawer:not([hidden])', { timeout: 10000 });
-    expect(await page.locator('#drawerMeta').innerText()).toContain('Бесплатная модель перегружена у провайдера');
+    expect(await page.locator('#drawerMeta').innerText()).toContain('This free model is busy');
   });
 });

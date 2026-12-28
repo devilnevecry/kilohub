@@ -1,4 +1,4 @@
-# Kilohub CLI для текущей сессии PowerShell (без сохранения абсолютных путей)
+# Kilohub CLI for this PowerShell session
 $dir = Join-Path $PSScriptRoot 'windows'
 $env:Path = [IO.Path]::GetFullPath($dir) + ';' + $env:Path
-Write-Host 'Kilohub CLI доступен: kilo (выбор), kilo1..kilo5'
+Write-Host 'Kilohub CLI ready: kilo (choose an account), kilo1..kilo5'

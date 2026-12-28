@@ -32,11 +32,11 @@ function openBrowser(url) {
       args = [url];
     }
     const c = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
-    c.on('error', (e) => { log('Не удалось открыть браузер: ' + e.message); });
+    c.on('error', (e) => { log('Could not open browser: ' + e.message); });
     c.unref();
     return true;
   } catch (e) {
-    log('Не удалось открыть браузер: ' + e.message);
+    log('Could not open browser: ' + e.message);
     return false;
   }
 }
@@ -65,15 +65,15 @@ async function main() {
   const existing = readJson(SERVER_FILE);
   if (existing && existing.port && existing.url) {
     if (await healthy(existing.url)) {
-      console.log('Kilohub уже запущен: ' + existing.url);
+      console.log('Kilohub already running: ' + existing.url);
       if (wantOpenBrowser()) openBrowser(existing.url);
       return;
     }
-    log('Устаревший server.json — запускаю новый процесс');
+    log('Stale server.json — starting new process');
   }
 
   if (!fs.existsSync(path.join(ROOT, 'core', 'server.js'))) {
-    console.error('Не найден core/server.js. Запускай из папки проекта.');
+    console.error('Missing core/server.js. Run from the project folder.');
     process.exitCode = 1;
     return;
   }
@@ -83,7 +83,7 @@ async function main() {
     env: { ...process.env }
   });
   child.unref();
-  log('Запущен сервер pid=' + child.pid);
+  log('Server started pid=' + child.pid);
 
   // Wait for the real port written by the server (may differ from 4577).
   let url = null;
@@ -94,17 +94,17 @@ async function main() {
     await sleep(300);
   }
   if (!url) {
-    console.error('Не удалось запустить Kilohub за 30 с. Подробности: data/logs/');
+    console.error('Could not start Kilohub in 30 s. Details: data/logs/');
     process.exitCode = 1;
     return;
   }
-  console.log('Kilohub готов: ' + url);
-  if (!wantOpenBrowser()) { console.log('Браузер не открыт (NK_OPEN=0): ' + url); return; }
-  if (!openBrowser(url)) console.log('Открой вручную: ' + url);
+  console.log('Kilohub ready: ' + url);
+  if (!wantOpenBrowser()) { console.log('Browser did not open (NK_OPEN=0): ' + url); return; }
+  if (!openBrowser(url)) console.log('Open manually: ' + url);
 }
 
 main().catch(e => {
   log('launch error: ' + (e && e.stack || e));
-  console.error('Ошибка запуска: ' + e.message);
+  console.error('Startup error: ' + e.message);
   process.exitCode = 1;
 });
