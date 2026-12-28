@@ -31,12 +31,13 @@ test.after(()=>{
   fs.rmSync(HOME,{recursive:true,force:true});
 });
 
-test('persisted PID ownership is verifiable without touching a process',()=>{
+test('persisted PID ownership is verifiable without touching a process',async()=>{
   const proc=require('../core/proc');
   assert.equal(proc.pidAlive(process.pid),true);
-  const identity=proc.processIdentity(process.pid);
+  const identity=await proc.processIdentityAsync(process.pid);
   assert.ok(identity && /^[0-9a-f]{64}$/.test(identity));
   assert.equal(proc.processIdentity(-1),null);
+  assert.equal(await proc.processIdentityAsync(-1),null);
 });
 
 test('state retention never evicts active jobs or their ancestors',()=>{

@@ -25,7 +25,20 @@ function taskLogFile(taskId) { return path.join(DIRS.taskLogs, taskId + '.log');
 
 function writeActive(agent, taskId, pid) {
   ensureDir(DIRS.active);
-  try { writeJson(activeFile(agent), { taskId, pid, identity:require('./proc').processIdentity(pid), startedAt: Date.now() }); } catch {}
+  const file=activeFile(agent);
+  const info={taskId,pid,identity:null,startedAt:Date.now()};
+  try { writeJson(file,info); } catch {}
+  const matches=current=>current && current.taskId===taskId && current.pid===pid && current.startedAt===info.startedAt;
+  const capture=()=>{
+    if (!matches(readJson(file,null))) return;
+    require('./proc').processIdentityAsync(pid).then(identity=>{
+      if (!identity) return;
+      const current=readJson(file,null);
+      if (matches(current)) { try { writeJson(file,{...current,identity}); } catch {} }
+    }).catch(()=>{});
+  };
+  // Short-lived Windows tasks complete before expensive PowerShell lookup.
+  if (process.platform==='win32') setTimeout(capture,300).unref(); else capture();
 }
 
 function clearActive(agent, taskId) {

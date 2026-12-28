@@ -1,6 +1,6 @@
 'use strict';
 // Cross-platform process tree shutdown.
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -45,9 +45,9 @@ function processIdentity(pid) {
       if (!created || !boot) return null;
       created=boot+':'+created;
     } else if (process.platform==='win32') {
-      created=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+      created=execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',
         '(Get-Process -Id '+pid+' -ErrorAction Stop).StartTime.ToUniversalTime().Ticks'],
-        {encoding:'utf8',timeout:3500,windowsHide:true,stdio:['ignore','pipe','ignore']}).trim();
+        {encoding:'utf8',timeout:15000,windowsHide:true,stdio:['ignore','pipe','ignore']}).trim();
       if (!/^\d+$/.test(created)) return null;
     } else {
       created=execFileSync('ps',['-p',String(pid),'-o','lstart='],{encoding:'utf8',timeout:3500}).trim();
@@ -55,6 +55,22 @@ function processIdentity(pid) {
     }
     return crypto.createHash('sha256').update(process.platform+':'+pid+':'+created).digest('hex');
   } catch { return null; }
+}
+
+// Capturing a Windows process identity launches PowerShell. Keep that work
+// off the dashboard's event loop so short tasks and cancellation stay responsive.
+function processIdentityAsync(pid) {
+  if (process.platform!=='win32') return Promise.resolve(processIdentity(pid));
+  if (!Number.isSafeInteger(pid) || pid<=0) return Promise.resolve(null);
+  return new Promise(resolve=>{
+    execFile('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',
+      '(Get-Process -Id '+pid+' -ErrorAction Stop).StartTime.ToUniversalTime().Ticks'],
+      {encoding:'utf8',timeout:15000,windowsHide:true},(err,out)=>{
+        const created=String(out||'').trim();
+        if (err || !/^\d+$/.test(created)) return resolve(null);
+        resolve(crypto.createHash('sha256').update(process.platform+':'+pid+':'+created).digest('hex'));
+      });
+  });
 }
 
 // On Windows npm/npx are command scripts, not executables. Resolve the
@@ -72,4 +88,4 @@ function npmInvocation(command,args) {
   return {file:process.execPath,args:[script,...args]};
 }
 
-module.exports = { killTree, npmInvocation, pidAlive, processIdentity };
+module.exports = { killTree, npmInvocation, pidAlive, processIdentity, processIdentityAsync };
