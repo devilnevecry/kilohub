@@ -43,11 +43,12 @@ test.describe('Block 4: Telegram settings UI (isolated HOME)', () => {
 
     const before = (await api('GET', '/api/telegram')).config.enabled;
     await page.locator('#tgEnabled').click();
-    await page.waitForTimeout(300);
+    expect((await api('GET','/api/telegram')).config.enabled).toBe(before);
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/telegram')&&r.request().method()==='POST'),page.locator('#tgSave').click()]);
     const after = (await api('GET', '/api/telegram')).config.enabled;
     expect(after).toBe(!before);
     await page.locator('#tgEnabled').click();
-    await page.waitForTimeout(200);
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/telegram')&&r.request().method()==='POST'),page.locator('#tgSave').click()]);
   });
 
   test('GET /api/telegram exposes no secrets', async () => {

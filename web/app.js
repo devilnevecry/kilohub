@@ -1,4 +1,4 @@
-﻿/* Kilohub UI */
+/* Kilohub UI */
 (() => {
   'use strict';
   const TOKEN = (document.querySelector('meta[name="nk-token"]') || {}).content || '';
@@ -76,65 +76,58 @@
     for (const node of previous.values()) node.remove();
   }
 
-  // A deterministic landscape. Limit the backing store on high-DPI displays.
+  // ASCII tracery: a deterministic, low-cost gothic window network.
+  // Only redraw on resize/theme change. No background animation or web fonts.
   function drawLandscape() {
     const canvas = $('#asciiCanvas');
     const ctx = state.asciiCtx;
     if (!state.asciiEnabled || !ctx || !canvas.clientWidth) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    const scale = Math.min(window.devicePixelRatio, 1.5, 2400 / w);
-    canvas.width = w * scale;
-    canvas.height = h * scale;
-    ctx.scale(scale, scale);
-    const night = state.theme === 'dark';
-    const inks = night ? ['#363964', '#282d58', '#202449', '#161b37', '#0c1026']
-      : ['#e4e0ff', '#ccc9fa', '#aba9eb', '#787ccd', '#414894'];
-    let seed = 17;
-    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    const sunX = w * .13, sunY = h * .44;
-    ctx.fillStyle = night ? '#fff2c6' : '#ff946e';
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, Math.min(w * .045, h * .12), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = night ? '#cbccfa' : '#595692';
-    ctx.lineWidth = 1.4;
-    for (const [u,v,r] of [[.82,.39,6],[.843,.34,9],[.866,.38,5],[.89,.29,4]]) {
-      const x = w*u, y = h*v;
-      ctx.beginPath();
-      ctx.moveTo(x-r,y-r*.35);
-      ctx.quadraticCurveTo(x-r*.35,y-r*.35,x,y);
-      ctx.quadraticCurveTo(x+r*.45,y-r*.62,x+r,y-r*.6);
-      ctx.stroke();
-    }
-    // Interpolate ridge lines with progressively finer detail, then plant pines.
-    inks.forEach((ink, i) => {
-      const ridge = u => {
-        const valley = Math.sin(Math.PI*u);
-        return h * (.34 + .135*i + valley*(.43-.06*i)
-          + .066*Math.sin(14*u+i*2) + .038*Math.sin(32*u+i)
-          + .012*Math.sin(85*u+i*4) + .005*Math.sin(210*u));
-      };
-      ctx.fillStyle = ink;
-      ctx.beginPath();
-      ctx.moveTo(0,h);
-      for (let x=0; x<=w; x+=1) ctx.lineTo(x,ridge(x/w)+random()*2);
-      ctx.lineTo(w,h);
-      ctx.fill();
-      if (i < 2) return;
-      for (let x=0; x<w; x+=1+random()*(i-1)) {
-        const y = ridge(x/w)+3;
-        const size = (4 + random()**3 * (i-1)**3*2) * Math.min(1,h/340);
-        ctx.beginPath();
-        for (let j=0; j<4; j++) {
-          const r = size*(.06+j*.035);
-          const base = y-size*(.54-j*.18);
-          ctx.moveTo(x-r,base);
-          ctx.lineTo(x,base-size*.46);
-          ctx.lineTo(x+r,base);
-        }
-        ctx.fill();
+    const scale = Math.min(window.devicePixelRatio || 1, 1.5, 2400 / w);
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    ctx.setTransform(scale,0,0,scale,0,0);
+    const dark = state.theme === 'dark';
+    const inks = dark ? ['#54414d','#835767','#a97988','#b997a3'] : ['#b2a0a4','#9b7f87','#8e626f','#74465a'];
+    const cell = Math.max(8, Math.min(13, w / 135));
+    const cols = Math.floor(w/cell), rows = Math.floor(h/cell);
+    if (cols < 20 || rows < 8) return;
+    ctx.font = (cell * .96) + 'px ' + getComputedStyle(document.documentElement).getPropertyValue('--font-mono');
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let seed = 41;
+    const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    // Pointed arches of different heights, plus a rose-window / hub motif.
+    const arch = (u,v,cx,cy,rx,ry) => {
+      const x = Math.abs((u-cx)/rx), y = (v-cy)/ry;
+      if (y < -1) return 10;
+      if (y < 0) return Math.abs(x - (1 - Math.pow(-y,1.65)));
+      return y <= .8 ? Math.abs(x-1) : 10;
+    };
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) {
+      const u=(c+.5)/cols,v=(r+.5)/rows;
+      const center=Math.abs(u-.5);
+      let value=0, glyph='.';
+      // Outer ribs and smaller flanking windows.
+      for (const [cx,cy,rx,ry] of [[.12,.62,.115,.63],[.28,.81,.095,.42],[.5,.86,.13,.54],[.72,.81,.095,.42],[.88,.62,.115,.63]]) {
+        const d=arch(u,v,cx,cy,rx,ry);
+        if (d < .055) { value=Math.max(value,3); glyph=u<cx?'/':'\\'; }
+        else if (d < .105) { value=Math.max(value,1); glyph=':'; }
       }
-    });
+      const x=(u-.5)*w/(h||1), y=(v-.69);
+      const radius=Math.hypot(x,y), angle=Math.atan2(y,x);
+      if (Math.abs(radius-.265)<cell/h*.48 || Math.abs(radius-.178)<cell/h*.42) { value=3; glyph='+'; }
+      if (radius<.21 && radius>.03 && Math.abs(Math.sin(angle*6))<.10) { value=2; glyph=':'; }
+      if (radius<.04) { value=4; glyph='*'; }
+      // Sparse mathematical grid / constellation, subdued in the reading area.
+      if (!value && rand() < .07 * (center>.28?1:.45)) { value=1; glyph=['.','.',':','+'][Math.floor(rand()*4)]; }
+      if (!value) continue;
+      const fade=Math.min(1,Math.max(.18,v*1.25));
+      ctx.globalAlpha=fade * (center<.24?.67:.9);
+      ctx.fillStyle=inks[Math.min(3,value-1)];
+      ctx.fillText(glyph,(c+.5)*cell,(r+.5)*cell);
+    }
+    ctx.globalAlpha=1;
   }
 
   function asciiInit() {
@@ -212,7 +205,7 @@
     drawLandscape();
     localStorage.setItem('nk-theme', state.theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = state.theme === 'light' ? '#f7f8ff' : '#101326';
+    if (meta) meta.content = state.theme === 'light' ? '#f5f0ed' : '#151117';
   }
 
   function statusOf(a) {
@@ -256,6 +249,7 @@
       const limited = au.code === 'RATE_LIMIT';
       return { kind: 'ok', text: limited ? 'signed in · limited' : 'signed in', title: au.note || (au.mode === 'fake' ? 'Simulated authentication' : 'Verified with a minimal request') };
     }
+    if (au.mode === 'local' && au.present) return { kind:'warn', text:'token present', title:au.note || 'Click Verify to check the account' };
     if (au.error) {
       return { kind: 'warn', text: 'unverified', title: au.error };
     }
@@ -287,11 +281,16 @@
     const statusClass = st ? (st.ok ? 'chip ok' : 'chip bad') : 'chip';
     return `<div class="form-grid">
       <label class="check full"><input type="checkbox" id="tgEnabled" ${cfg.enabled ? 'checked' : ''}> <span>Enable notifications</span></label>
-      <label class="field full"><span>Chat ID</span><input id="tgChatId" value="${cfg.chatIdSet ? '••••••••' : ''}" placeholder="Chat ID (blank keeps current)"></label>
+      <label class="field full"><span>Chat ID</span><input id="tgChatId" value="${cfg.chatIdSet ? '••••••••' : ''}" placeholder="Numeric chat ID; negative for groups"></label>
+      <label class="field full"><span>Primary bot token (optional for per-account notices)</span><input autocomplete="new-password" type="password" id="tgPrimary" value="${cfg.primaryTokenSet ? '••••••••' : ''}" placeholder="Paste BotFather token"></label>
+      <label class="field full"><span>Telegram admin user ID (commands only)</span><input id="tgAdmin" value="${cfg.adminIdSet ? '••••••••' : ''}" placeholder="Your numeric Telegram user ID"></label>
+      <label class="check full"><input type="checkbox" id="tgDetails" ${cfg.includeDetails ? 'checked' : ''}> <span>Include error/input details in messages (may reveal project information)</span></label>
+      <label class="check full"><input type="checkbox" id="tgCommands" ${cfg.commandsEnabled ? 'checked' : ''}> <span>Enable bot commands for this chat and admin only</span></label>
+      <p class="hint full">Group commands: /status, /agents, /help. Private chats also support /task and a separate /confirm. Bots do not read arbitrary chat messages or start tasks without confirmation. ${cfg.commandStatus ? (cfg.commandStatus.ok ? 'Commands online.' : 'Commands paused: ' + esc(cfg.commandStatus.error || 'unknown error')) : ''}</p>
       <div class="full"><span class="${statusClass}" id="tgStatus">${statusText}</span> <span class="hint">Grouping window: ${cfg.debounceMs || 30000} ms</span></div>
       <div class="section-label">Account bot tokens</div>
       ${tokenFields}
-      <div class="hint">Enter a new token or chat ID to replace the current value. Leave blank to keep it.</div>
+      <div class="hint">Create a bot in BotFather, press Start in a private chat or add it to a group, then use its numeric chat ID. Leave masked or blank fields unchanged. Enable only if you own the destination; defaults send task IDs and statuses, not prompts.</div>
       <div class="section-label">Send test</div>
       <label class="field"><span>Account</span><select id="tgTestAccount">${accountOptions}</select></label>
       <div class="section-label">Activity</div>
@@ -501,7 +500,7 @@
           <div class="task-title" title="${esc(t.prompt)}">${esc(t.title || t.prompt)}</div>
           ${st === 'error' && isFreeOverload(t.error) ? `<div class="task-overload" title="${esc(t.error)}">${FREE_OVERLOAD_TEXT}</div>` : ''}
           <div class="task-sub">
-            <span class="who">${esc(t.account)}</span>
+            <span class="who">${esc(t.accountRemoved ? t.formerAccount+' (removed)' : t.account)}</span>
             <span>${esc(t.role || 'code')}</span>
             <span>${esc(model)}${t.variant ? ' · ' + esc(t.variant) : ''}</span>
             ${t.worktree ? '<span class="chip">worktree</span>' : ''}
@@ -606,7 +605,7 @@
       role: $('#role').value,
       model: $('#model').value || null,
       project: $('#project').value.trim() || null,
-      worktree: $('#worktree').checked
+      worktree: $('#worktree').checked, allowReassign: $('#allowReassign')?.checked === true
     };
     if (orchestrate) {
       body.mode = 'orchestrator';
@@ -818,6 +817,7 @@
       scheduleRender();
       return;
     }
+    if (t === 'models') { state.catalog=d; if(state.snap) state.snap.models=d; renderComposerMeta(); scheduleRender(); return; }
     if (t === 'settings') { if (d.theme) themeApply(d.theme); return; }
   }
 
@@ -1200,10 +1200,10 @@
       <div style="min-width:0">
         <div class="mcp-name">${esc(s.name)} <span class="chip">${esc(s.kind)}</span>${s.version ? '<span class="chip">v' + esc(s.version) + '</span>' : ''}</div>
         <div class="mcp-desc">${esc(s.description || '')}</div>
-        <div class="mcp-cmd" title="${esc(s.url || (s.command || []).join(' '))}">${esc(s.url || (s.command || []).join(' '))}</div>
+        <div class="mcp-cmd" title="${esc(s.url || [s.command,...(s.args || [])].filter(Boolean).join(' '))}">${esc(s.url || [s.command,...(s.args || [])].filter(Boolean).join(' '))}</div>
       </div>
       <div class="mcp-actions">
-        <button class="btn small primary" data-store-install="${esc(s.registryId)}">Install</button>
+        <button class="btn small primary" data-store-install="${esc(s.registryId)}" ${s.setupRequired ? 'disabled title="Requires custom configuration"' : ''}>${s.setupRequired ? 'Configure manually' : 'Add to MCP'}</button>
       </div>
     </div>`).join('');
     holder.className = '';
@@ -1219,6 +1219,7 @@
       <div class="section-label">Target accounts</div>
       <div class="targets" id="storeAccounts">${ACCOUNTS.map(a => `<button class="seg ${state.storeAccounts.has(a) ? 'active' : ''}" data-sacc="${a}">${a.replace('account', 'A')}</button>`).join('')}</div>
       <div class="section-label">Catalog (${filtered.length})</div>
+      ${data.warning ? '<p class="hint">'+esc(data.warning)+'</p>' : ''}
       <div class="mcp-list">${rows || '<div class="empty">No matches</div>'}</div>
       <div class="hint" style="margin-top:8px">Source: official registry MCP (registry.modelcontextprotocol.io). Installation adds the server to selected profiles.</div>`;
     const searchEl = $('#storeSearch');
@@ -1237,6 +1238,7 @@
       const accounts = Array.from(state.storeAccounts);
       if (!accounts.length) return toast('Select accounts', 'warn');
       if (!server) return toast('Server not found', 'bad');
+      if (!confirm('Enable '+server.name+' for '+accounts.join(', ')+'? Local MCP commands can run with your OS permissions. Review the package and destination first.')) return;
       btn.disabled = true; btn.textContent = '…';
       try {
         const r = await api('/api/mcp/store/install', { method: 'POST', body: { server, accounts } });
@@ -1258,7 +1260,7 @@
       <div style="min-width:0">
         <div class="mcp-name">${esc(s.name)} <span class="chip">${esc(s.id)}</span>${s.builtin ? '<span class="chip">built-in</span>' : '<span class="chip accent">custom</span>'}${s.missing.length ? '<span class="chip red">no: ' + esc(s.missing.join(', ')) + '</span>' : ''}</div>
         <div class="mcp-desc">${esc(s.description)}</div>
-        <div class="mcp-cmd" title="${esc((s.command || []).join(' ') || s.url || '')}">${esc((s.command || []).join(' ') || s.url || '')}</div>
+        <div class="mcp-cmd" title="${esc([s.command,...(s.args || [])].filter(Boolean).join(' ') || s.url || '')}">${esc([s.command,...(s.args || [])].filter(Boolean).join(' ') || s.url || '')}</div>
         <div class="mcp-result" data-mcp-result="${esc(s.id)}"></div>
       </div>
       <div class="mcp-actions">
@@ -1285,9 +1287,12 @@
       <div class="form-grid">
         <label class="field"><span>ID</span><input id="cmId" placeholder="my-server"></label>
         <label class="field"><span>Name</span><input id="cmName" placeholder="My Server"></label>
-        <label class="field full"><span>Command (local)</span><input id="cmCmd" placeholder="npx -y my-mcp-package"></label>
+        <label class="field full"><span>Command (local)</span><input id="cmCmd" placeholder='["npx","-y","my-mcp-package"]'></label>
         <label class="field full"><span>URL (remote, replaces command)</span><input id="cmUrl" placeholder="https://example.com/mcp"></label>
         <label class="field full"><span>Description</span><input id="cmDesc" placeholder="What does this server do"></label>
+        <label class="field full"><span>Environment (JSON)</span><textarea id="cmEnv" rows="2" placeholder='{"API_KEY":"{env:MY_API_KEY}"}'></textarea></label>
+        <label class="field full"><span>Remote headers (JSON)</span><textarea id="cmHeaders" rows="2" placeholder='{"Authorization":"Bearer {env:MY_API_KEY}"}'></textarea></label>
+        <p class="hint full">Use an environment reference instead of writing a secret into configuration. Only add trusted MCP servers; local commands run with your OS permissions.</p>
       </div>
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn" id="cmAdd">Add server</button>
@@ -1336,7 +1341,7 @@
       const id = btn.dataset.mcpInstall;
       btn.disabled = true; btn.textContent = 'Installing…';
       try {
-        const r = await api('/api/mcp/install', { method: 'POST', body: { id }, timeout: 900000 });
+        const r = await api('/api/mcp/install', { method: 'POST', body: { id, agent: state.mcpAgent || ACCOUNTS[0] }, timeout: 900000 });
         toast((r.ok ? 'Installed: ' : 'Error: ') + id, r.ok ? 'ok' : 'bad');
         addEvent(r.ok ? 'ok' : 'error', 'MCP install ' + id + ': ' + (r.log || '').split('\n').slice(-2).join(' '));
         await refreshMcpModal();
@@ -1350,7 +1355,11 @@
     }));
     $('#cmAdd').addEventListener('click', async () => {
       const body = { id: $('#cmId').value.trim(), name: $('#cmName').value.trim(), command: $('#cmCmd').value.trim(), url: $('#cmUrl').value.trim(), description: $('#cmDesc').value.trim(), agent: state.mcpAgent || 'account1' };
-      try { await api('/api/mcp/custom', { method: 'POST', body }); toast('Server added', 'ok'); await refreshMcpModal(); }
+      try {
+        if (body.command.startsWith('[')) body.command = JSON.parse(body.command);
+        body.environment = JSON.parse($('#cmEnv').value || '{}');
+        body.headers = JSON.parse($('#cmHeaders').value || '{}');
+        await api('/api/mcp/custom', { method: 'POST', body }); toast('Server added', 'ok'); await refreshMcpModal(); }
       catch (e) { toast(e.message, 'bad'); }
     });
     const openStoreBtn = $('#mcpOpenStore');
@@ -1444,7 +1453,7 @@
           <label class="field"><span>Theme</span><select id="setTheme"><option value="dark" ${state.theme === 'dark' ? 'selected' : ''}>Dark</option><option value="light" ${state.theme === 'light' ? 'selected' : ''}>Light</option></select></label>
           <label class="field"><span>Task timeout (minutes)</span><input type="number" id="setTimeout" min="1" max="600" value="${esc(s.settings.taskTimeoutMin || 45)}"></label>
           <label class="check full"><input type="checkbox" id="setWorktree" ${s.settings.autoWorktree !== false ? 'checked' : ''}> <span>Automatically create worktree</span></label>
-          <label class="check full"><input type="checkbox" id="setAscii" ${state.asciiEnabled ? 'checked' : ''}> <span>Landscape artwork</span></label>
+          <label class="check full"><input type="checkbox" id="setAscii" ${state.asciiEnabled ? 'checked' : ''}> <span>ASCII tracery</span></label>
         </div>
         <div class="section-label">Server</div>
         <dl class="kv">
@@ -1462,7 +1471,7 @@
         </div>
         <div id="doctorOut" class="doctor-list"></div>
         <div class="section-label">Authentication (ai-gateway)</div>
-        <p class="hint">Verification sends one minimal inference request (max_tokens=1). Total checks: <b>${fmtNum((s.authProbes && s.authProbes.total) || 0)}</b>. Sign in opens <code>kilo auth login</code> in an isolated profile.</p>
+        <p class="hint">Only clicking Verify makes an inference request (max_tokens=1). Total checks: <b>${fmtNum((s.authProbes && s.authProbes.total) || 0)}</b>. Sign in opens <code>kilo auth login</code> in an isolated profile.</p>
         <div class="auth-list">${authRows}</div>
         <div class="section-label">Git profile identity</div>
         <div class="git-test">${gitRows}</div>
@@ -1473,7 +1482,10 @@
           <button class="btn" id="tgTestAll">Test all accounts</button>
           <button class="btn" id="tgSave">Save settings</button>
           <button class="btn" id="tgImport">Import from kilo-hub</button>
+          <button class="btn" id="tgPairStart">Pair a chat</button>
+          <button class="btn" id="tgPairFind" hidden>Find pairing message</button>
         </div>
+        <p class="hint" id="tgPairHint" aria-live="polite"></p>
         <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
           <button class="btn" id="setSync">Sync configuration and AGENTS.md</button>
           <button class="btn danger" id="setShutdown">Shut down</button>
@@ -1544,7 +1556,11 @@
         // Read current form values and send them as one config patch.
         function tgCollect() {
           const chatRaw = ($('#tgChatId') && $('#tgChatId').value || '').trim();
-          const patch = { botTokens: Object.assign({}, (tgCfg && tgCfg.botTokens) || {}) };
+          const patch = { botTokens: {}, enabled: !!$('#tgEnabled')?.checked, commandsEnabled: !!$('#tgCommands')?.checked, includeDetails: !!$('#tgDetails')?.checked };
+          for (const [key,id] of [['botToken','tgPrimary'],['adminId','tgAdmin']]) {
+            const raw = $('#' + id)?.value.trim();
+            if (raw && raw !== '••••••••') patch[key] = raw;
+          }
           if (chatRaw && chatRaw !== '••••••••') patch.chatId = chatRaw;
           document.querySelectorAll('[data-tgtoken]').forEach(el => {
             const val = (el.value || '').trim();
@@ -1563,16 +1579,35 @@
             const patch = tgCollect();
             const r = await api('/api/telegram', { method: 'POST', body: patch });
             tgCfg = r.config;
+            $('#tgSettings').innerHTML = tgHtml(tgCfg);
             if (showToast) toast('Settings Telegram saved', 'ok');
             return true;
           } catch (e) { if (showToast) toast(e.message, 'bad'); return false; }
         }
         $('#tgSave').addEventListener('click', () => tgSave(true));
+        $('#tgPairStart').addEventListener('click',async()=>{
+          try {
+            if (!await tgSave(false)) throw new Error('Save a primary bot token first');
+            const r=await api('/api/telegram/pair/start',{method:'POST',body:{}});
+            $('#tgPairHint').textContent='Send /kilohub_pair '+r.code+' to your bot in the desired chat (in a group, address the bot by username). Then click Find pairing message within five minutes.';
+            $('#tgPairFind').hidden=false;
+          } catch(e) {toast(e.message,'bad');}
+        });
+        $('#tgPairFind').addEventListener('click',async()=>{
+          try {
+            const r=await api('/api/telegram/pair/find',{method:'POST',body:{}});
+            if (!r.found) {$('#tgPairHint').textContent+=' Not found yet; send the command and try again.';return;}
+            $('#tgChatId').value=r.chatId;$('#tgAdmin').value=r.adminId;
+            $('#tgPairHint').textContent='Found '+(r.title||r.chatType)+'. Verify this destination, choose notifications/commands and click Save settings to connect.';
+            $('#tgPairFind').hidden=true;
+          } catch(e) {toast(e.message,'bad');}
+        });
         $("#tgTest").addEventListener('click', async () => {
           const sel = $('#tgTestAccount');
           const account = sel && sel.value ? sel.value : null;
           const b = $('#tgTest'); b.disabled = true; b.textContent = 'Sending…';
           try {
+            if (!await tgSave(false)) throw new Error('Save a valid Telegram configuration first');
             const r = await api('/api/telegram/test', { method: 'POST', body: account ? { account } : {} });
             if (r.results) {
               const bad = r.results.filter(x => !x.ok);
@@ -1581,7 +1616,7 @@
                 : 'Test sent from all accounts: ' + r.results.map(x => x.account).join(', '),
                 bad.length ? 'bad' : 'ok');
             } else {
-              toast(r.ok ? 'Test sent from ' + (account || 'all accounts') : 'Error: ' + (r.error || r.results), r.ok ? 'ok' : 'bad');
+              toast(r.ok ? 'Test sent from ' + (account || 'primary bot') : 'Error: ' + (r.error || r.results), r.ok ? 'ok' : 'bad');
             }
             await tgRefresh();
           } catch (e) { toast(e.message, 'bad'); }
@@ -1590,6 +1625,7 @@
         $("#tgTestAll").addEventListener('click', async () => {
           const b = $('#tgTestAll'); b.disabled = true; b.textContent = 'Sending…';
           try {
+            if (!await tgSave(false)) throw new Error('Save a valid Telegram configuration first');
             const r = await api('/api/telegram/test-all', { method: 'POST', body: {} });
             const bad = (r.results || []).filter(x => !x.ok);
             toast(bad.length
@@ -1599,9 +1635,6 @@
             await tgRefresh();
           } catch (e) { toast(e.message, 'bad'); }
           b.disabled = false; b.textContent = 'Test all accounts';
-        });
-        $("#tgEnabled").addEventListener('change', async (e) => {
-          try { await api('/api/telegram', { method: 'POST', body: { enabled: e.target.checked } }); if (tgCfg) tgCfg.enabled = e.target.checked; toast('Telegram: ' + (e.target.checked ? 'enabled' : 'disabled'), 'ok'); } catch (err) { toast(err.message, 'bad'); }
         });
         $("#tgImport").addEventListener('click', async () => {
           try {

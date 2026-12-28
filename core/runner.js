@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { DIRS, AGENT_IDS, ensureProfile, findKiloBin, agentEnv } = require('./paths');
-const { killTree } = require('./proc');
+const { killTree, pidAlive, processIdentity } = require('./proc');
 const { redact } = require('./util');
 
 const MAX_RESTARTS = Math.max(0, Number(process.env.NK_RUN_MAX_RETRIES || 2));
@@ -84,6 +84,7 @@ function attachLog(agent, child) {
     }
     bufs[stream] = buf;
   };
+  child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
   child.stdout.on('data', onData('stdout'));
   child.stderr.on('data', onData('stderr'));
   child.once('close', (code) => {
@@ -118,8 +119,11 @@ function scheduleRestart(agent) {
 
 async function start(agent) {
   const st = readState(agent);
-  if (entries.has(agent) || (st && st.state === 'running')) {
-    return { ok: true, agent, pid: st.pid || (entries.get(agent) || {}).child?.pid, port: st.port, already: true };
+  if (entries.has(agent)) return {ok:true,agent,pid:entries.get(agent).child.pid,port:portFor(agent),already:true};
+  if (st && st.state==='running' && pidAlive(Number(st.pid))) {
+    const identity=processIdentity(Number(st.pid));
+    if (st.identity && identity===st.identity) return {ok:true,agent,pid:st.pid,port:st.port,already:true};
+    if (!st.identity || !identity) return {ok:false,error:'Previous process cannot be verified; inspect PID '+st.pid+' before restarting'};
   }
   try { fs.rmSync(pidFile(agent), { force: true }); } catch {}
   ensureProfile(agent);
@@ -134,7 +138,7 @@ async function start(agent) {
   entries.set(agent, entry);
   stoppingAgents.delete(agent);
   const restartAttempts = Number((st && st.restartAttempts) || 0);
-  const st2 = { agent, pid: child.pid, port: portFor(agent), startedAt: Date.now(), state: 'running', restarts: restartAttempts, restartAttempts };
+  const st2 = { agent, pid: child.pid, identity:processIdentity(child.pid), port: portFor(agent), startedAt: Date.now(), state: 'running', restarts: restartAttempts, restartAttempts };
   try { fs.mkdirSync(runDir(agent), { recursive: true }); fs.writeFileSync(stateFile(agent), JSON.stringify(st2, null, 2)); } catch {}
   fs.writeFileSync(pidFile(agent), String(child.pid));
   if (process.platform !== 'win32') {
@@ -168,6 +172,7 @@ function stop(agent) {
   try { pid = Number(fs.readFileSync(pidFile(agent), 'utf8').trim()) || null; } catch {}
   if (!pid && e) pid = e.child.pid;
   if (!pid && st && st.pid) pid = st.pid;
+  if (!e && pidAlive(Number(pid)) && (!st?.identity || processIdentity(Number(pid))!==st.identity)) return false;
   if (e) {
     clearTimeout(timers.get(agent));
     timers.delete(agent);
@@ -184,7 +189,7 @@ function stop(agent) {
   }
   // Stop by pid even when this call comes from a different CLI process: the
   // pid file is the shared hand-off, leaving no orphaned Kilo tree.
-  if (pid) { try { killTree(pid); } catch {} }
+  if (pid && (e || pidAlive(Number(pid)))) { try { killTree(pid); } catch {} }
   if (e) { try { e.child.kill('SIGKILL'); } catch {} }
   entries.delete(agent);
   try { fs.rmSync(pidFile(agent), { force: true }); } catch {}

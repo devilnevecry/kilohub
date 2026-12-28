@@ -42,18 +42,24 @@ async function head(dir) {
 }
 
 async function status(dir) {
-  const r = await git(['status', '--porcelain=v1'], { cwd: dir });
-  const files = r.stdout.split(/\r?\n/).filter(Boolean).map(l => ({ code: l.slice(0, 2), file: l.slice(3) }));
-  return { clean: files.length === 0, files, error: r.error };
+  const r = await git(['status','--porcelain=v1','-z'], { cwd: dir });
+  const entries = r.stdout.split('\0').filter(Boolean);
+  const files = [];
+  for (let i=0;i<entries.length;i++) {
+    const code=entries[i].slice(0,2), file=entries[i].slice(3);
+    const old=/[RC]/.test(code) ? entries[++i] : undefined;
+    files.push({ code,file,...(old ? { old } : {}) });
+  }
+  return { clean: r.ok && files.length === 0, files, error: r.error };
 }
 
 async function changedFiles(dir, base) {
   const set = new Set();
   const st = await status(dir);
-  for (const f of st.files) set.add(f.file);
+  for (const f of st.files) { set.add(f.file); if (f.old) set.add(f.old); }
   if (base) {
-    const d = await git(['diff', '--name-only', base], { cwd: dir });
-    if (d.ok) d.stdout.split(/\r?\n/).filter(Boolean).forEach(f => set.add(f));
+    const d = await git(['diff', '--name-only', '-z', base], { cwd: dir });
+    if (d.ok) d.stdout.split('\0').filter(Boolean).forEach(f => set.add(f));
   }
   return Array.from(set);
 }
@@ -133,15 +139,36 @@ async function commitWorktree(task, message) {
   return { ok: true };
 }
 
-async function merge(task, opts) {
+const repoOps = new Set();
+async function repoBusy(dir) {
+  for (const marker of ['MERGE_HEAD','rebase-merge','rebase-apply','CHERRY_PICK_HEAD','REVERT_HEAD']) {
+    const r = await git(['rev-parse','--git-path',marker],{cwd:dir});
+    if (r.ok && fs.existsSync(path.resolve(dir,r.stdout.trim()))) return true;
+  }
+  return false;
+}
+async function guarded(task, fn) {
+  const root = await repoRoot(task.project);
+  if (!root) return {ok:false,error:'Project is not a Git repository'};
+  let key;
+  try { key=fs.realpathSync(root); } catch { key=path.resolve(root); }
+  if (process.platform==='win32') key=key.toLowerCase();
+  if (repoOps.has(key)) return {ok:false,error:'Another Git operation is in progress'};
+  repoOps.add(key);
+  try { return await fn(); } finally { repoOps.delete(key); }
+}
+
+async function mergeTask(task, opts) {
   const project = task.project;
   if (!task.branch) return { ok: false, error: 'Task has no branch' };
   const st = await status(project);
+  if (st.error || await repoBusy(project)) return { ok:false, error:'Project has an interrupted Git operation or cannot be read' };
   if (!st.clean && !(opts && opts.allowDirty)) {
     return { ok: false, error: 'Commit or stash project changes before merge.', files: st.files };
   }
   if (task.worktreeDir) {
     const dirty = await status(task.worktreeDir);
+    if (dirty.error || await repoBusy(task.worktreeDir)) return {ok:false,error:'Worktree has an interrupted Git operation or cannot be read'};
     if (!dirty.clean) {
       const c = await commitWorktree(task, (opts && opts.message) || `agent(${task.account}): ${task.title || task.id}`);
       if (!c.ok) return c;
@@ -157,10 +184,11 @@ async function merge(task, opts) {
   return { ok: true, output: r.stdout.trim() };
 }
 
-async function rebase(task) {
+async function rebaseTask(task) {
   const dir = task.worktreeDir;
   if (!dir) return { ok: false, error: 'No worktree for rebase' };
   const dirty = await status(dir);
+  if (dirty.error || await repoBusy(dir)) return {ok:false,error:'Worktree has an interrupted Git operation or cannot be read'};
   if (!dirty.clean) {
     const c = await commitWorktree(task, `agent(${task.account}): before rebase`);
     if (!c.ok) return c;
@@ -176,7 +204,7 @@ async function rebase(task) {
   return { ok: true, output: r.stdout.trim() };
 }
 
-async function discard(task) {
+async function discardTask(task) {
   const project = task.project;
   if (!task.worktreeDir || !task.branch) return { ok: false, error: 'Task has no worktree' };
   if (fs.existsSync(task.worktreeDir)) {
@@ -188,6 +216,10 @@ async function discard(task) {
   log.info(`Worktree cancelled: ${task.branch || task.id}`);
   return { ok: true };
 }
+
+function merge(task,opts) { return guarded(task,()=>mergeTask(task,opts)); }
+function rebase(task) { return guarded(task,()=>rebaseTask(task)); }
+function discard(task) { return guarded(task,()=>discardTask(task)); }
 
 async function details(task) {
   const dir = task.worktreeDir || task.project;

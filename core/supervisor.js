@@ -25,7 +25,7 @@ function taskLogFile(taskId) { return path.join(DIRS.taskLogs, taskId + '.log');
 
 function writeActive(agent, taskId, pid) {
   ensureDir(DIRS.active);
-  try { writeJson(activeFile(agent), { taskId, pid, startedAt: Date.now() }); } catch {}
+  try { writeJson(activeFile(agent), { taskId, pid, identity:require('./proc').processIdentity(pid), startedAt: Date.now() }); } catch {}
 }
 
 function clearActive(agent, taskId) {
@@ -145,8 +145,8 @@ function scheduleRetry(task, attempt) {
   const maxRetries = freeLimit ? 1 : retryMax();
   const used = Number.isFinite(attempt) ? attempt : (t.retryCount || 0);
   if (used >= maxRetries) {
-    if (freeLimit) {
-      // Try a different model/provider of the same account before giving up.
+    if (freeLimit && process.env.NK_ALLOW_MODEL_FALLBACK === '1') {
+      // Optional fallback can change billing; explicitly opt in.
       try {
         const providers = require('./providers');
         const current = providers.getProviderConfigForAccount(task.account);
@@ -242,7 +242,7 @@ function restorePendingRetries() {
   for (const t of S.get().tasks) {
     if (t.status !== 'error' || !t.retryAt || !isTransientError(t.error)) continue;
     const remaining = Math.max(0, t.retryAt - Date.now());
-    if (t.retryCount >= retryMax()) continue;
+    if (t.retryCount > retryMax()) continue;
     log.info(`Restoring scheduled retry ${t.id} in ${Math.round(remaining)} ms`);
     const timer = setTimeout(() => {
       retryTimers.delete(t.id);
@@ -409,7 +409,7 @@ function start(task) {
   // Kilohub roles are instructions for Kilo's native code agent. The native
   // orchestrator cannot call hub MCP tools and custom agents are not installed.
   const roles = {
-    reviewer: 'Review for correctness, regressions and missing tests. Report findings with file references.',
+    reviewer: 'Review for correctness, regressions and missing tests. Report findings with file references. Do not edit project files unless the user explicitly requests edits.',
     architect: 'Analyze architecture and tradeoffs. Provide an implementation plan before making changes.',
     tester: 'Focus on reproducible tests, edge cases and verification.',
     docs: 'Focus on clear, accurate documentation and runnable examples.',
@@ -423,7 +423,7 @@ function start(task) {
   if (task.model) args.push('--model', task.model);
   if (task.variant) args.push('--variant', task.variant);
   args.push('--auto', '--title', task.title || ('Kilohub ' + task.id));
-  const env = agentEnv(agent);
+  const env = agentEnv(agent, { project: cwd });
   env.NK_TASK_ID = task.id;
   const child = spawn(process.execPath, args, {
     cwd, env, windowsHide: true, detached: process.platform !== 'win32',
@@ -454,8 +454,10 @@ function start(task) {
   let buf = '';
   let bufTruncated = false;
   let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
   child.stdout.on('data', d => {
-    buf += d.toString('utf8');
+    buf += d;
     let idx;
     while ((idx = buf.indexOf('\n')) !== -1) {
       const line = buf.slice(0, idx).trim();
@@ -488,7 +490,7 @@ function start(task) {
     }
   });
   child.stderr.on('data', d => {
-    const s = d.toString('utf8');
+    const s = d;
     stderr = (stderr + s).slice(-8000);
     const clean = redact(s).trim();
     if (clean) {
@@ -535,13 +537,18 @@ function start(task) {
             account: task.account, role: 'orchestrator', model: task.model || null,
             variant: task.variant || null, project: task.project, worktree: task.worktree,
             status: 'queued', source: task.source, createdBy: 'supervisor',
-            retryOf: task.id, orchestrationRetried: true,
+            retryOf: task.id, orchestrationRetried: true, pin:task.pin !== false,
             note: 'automatic retry: no delegation'
           });
           appendLog(task, 'orchestration', 'no subtasks — retry created ' + retry.id);
           log.warn(`Orchestrator ${task.id} did not delegate — retry ${retry.id}`);
         } catch {}
       }
+    }
+    if (status === 'done' && task.role === 'orchestrator' && orchestratorChildren(task.id).some(child =>
+      ['queued','running'].includes(child.status) || child.retryAt)) {
+      status = 'error';
+      error = 'Orchestrator exited before all delegated tasks finished. Review child tasks in History.';
     }
     S.updateTask(task.id, {
       status, exitCode: code, endedAt: Date.now(), error,
@@ -570,10 +577,13 @@ function start(task) {
   return { ok: true, pid: child.pid };
 }
 
-function cancel(taskId, reason) {
+function cancel(taskId, reason, seen = new Set()) {
+  if (seen.has(taskId)) return {ok:false,error:'Task already visited'};
+  seen.add(taskId);
   const e = running.get(taskId);
   const task = S.task(taskId);
-  if (task && task.source === 'orchestrator') {
+  if (task && (task.role === 'orchestrator' || task.source === 'orchestrator')) {
+    for (const child of S.get().tasks.filter(t=>t.parentTask===taskId && (['queued','running'].includes(t.status) || t.retryAt))) cancel(child.id,reason,seen);
     try {
       telegram.notify('orchestrator_stopped', {
         account: task.account, taskId: task.id, reason: reason || 'stopped by user'
@@ -581,8 +591,9 @@ function cancel(taskId, reason) {
     } catch {}
   }
   if (!e) {
-    if (task && ['queued', 'running'].includes(task.status)) {
-      S.updateTask(taskId, { status: 'cancelled', error: 'Cancelled before launch', endedAt: Date.now() });
+    if (task && (['queued', 'running'].includes(task.status) || task.retryAt)) {
+      for (const key of [taskId, taskId + ':recheck']) { clearTimeout(retryTimers.get(key)); retryTimers.delete(key); }
+      S.updateTask(taskId, { status: 'cancelled', retryAt:null, error: 'Cancelled before launch', endedAt: Date.now() });
       S.dequeue(taskId);
       S.emit('agent', S.publicAgent(S.agent(task.account)));
       return { ok: true, queued: true };

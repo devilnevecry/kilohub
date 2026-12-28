@@ -75,7 +75,7 @@ function parseFlags(argv) {
       const k = a.slice(2);
       if (k === 'no-worktree') { flags.worktree = false; continue; }
       if (k === 'worktree') { flags.worktree = true; continue; }
-      if (k === 'free' || k === 'train' || k === 'refresh' || k === 'all' || k === 'wait' || k === 'json' || k === 'yes' || k === 'purge') { flags[k] = true; continue; }
+      if (k === 'free' || k === 'train' || k === 'refresh' || k === 'all' || k === 'wait' || k === 'json' || k === 'yes' || k === 'purge' || k === 'allow-reassign') { flags[k] = true; continue; }
       const v = argv[i + 1];
       if (v !== undefined && !v.startsWith('--')) { flags[k] = v; i++; }
       else flags[k] = true;
@@ -139,14 +139,14 @@ async function cmdTask(flags, rest) {
   const prompt = rest.join(' ').trim();
   if (!prompt) throw new Error('Usage: nk task "task description" [--agents account1,account2] [--role code] [--project path] [--no-worktree] [--orchestrator account1]');
   if (flags.orchestrator) {
-    const body = { prompt, mode: 'orchestrator', orchestrator: flags.orchestrator === true ? undefined : flags.orchestrator, model: flags.model, variant: flags.variant, project: flags.project, worktree: flags.worktree };
+    const body = { prompt, mode: 'orchestrator', orchestrator: flags.orchestrator === true ? undefined : flags.orchestrator, model: flags.model, variant: flags.variant, project: flags.project, worktree: flags.worktree, allowReassign: flags['allow-reassign'] === true };
     const r = await api('/api/tasks', { method: 'POST', body });
     console.log(C.g + 'Sent to orchestrator ' + r.tasks[0].id + C.x);
     return;
   }
   const body = {
-    prompt, accounts: accountsOf(flags, true), role: flags.role || 'code', model: flags.model,
-    variant: flags.variant, project: flags.project, worktree: flags.worktree
+    prompt, accounts: flags.agents ? accountsOf(flags, true) : [AGENT_IDS[0]], role: flags.role || 'code', model: flags.model,
+    variant: flags.variant, project: flags.project, worktree: flags.worktree, allowReassign: flags['allow-reassign'] === true
   };
   const r = await api('/api/tasks', { method: 'POST', body });
   console.log(C.g + 'Tasks created: ' + r.tasks.length + C.x);
@@ -243,19 +243,19 @@ async function cmdMcp(flags, rest) {
   if (sub === 'install') {
     const id = rest[1];
     if (!id) throw new Error('Specify id: nk mcp install uv|playwright');
-    const r = await api('/api/mcp/install', { method: 'POST', body: { id }, timeout: 900000 });
+    const r = await api('/api/mcp/install', { method: 'POST', body: { id, agent: flags.agent || AGENT_IDS[0] }, timeout: 900000 });
     console.log((r.ok ? C.g + 'Done' : C.r + 'Error') + C.x + '\n' + r.log);
     return;
   }
   if (sub === 'add') {
-    const body = { id: rest[1], name: flags.name, command: flags.command, url: flags.url, description: flags.description };
+    const body = { id: rest[1], name: flags.name, command: flags.command, url: flags.url, description: flags.description, agent: flags.agent || AGENT_IDS[0] };
     if (!body.id) throw new Error('Usage: nk mcp add <id> --command "npx -y package" [--url URL]');
     const r = await api('/api/mcp/custom', { method: 'POST', body });
     console.log(C.g + 'Added ' + r.entry.id + C.x);
     return;
   }
   if (sub === 'remove') {
-    await api('/api/mcp/custom/' + encodeURIComponent(rest[1]), { method: 'DELETE' });
+    await api('/api/mcp/custom/' + encodeURIComponent(rest[1]), { method: 'DELETE', body:{ agent:flags.agent || AGENT_IDS[0] } });
     console.log(C.g + 'Removed ' + rest[1] + C.x);
     return;
   }
@@ -369,6 +369,8 @@ async function cmdStore(flags) {
 
     if (flags.yes) {
       console.log(C.d + 'Mode --yes without --ids: listing only. Use --ids for noninteractive setup.' + C.x);
+      for (const s of items) console.log(s.id+' · '+s.name+' ['+s.kind+']');
+      return;
     }
 
     // interactive list

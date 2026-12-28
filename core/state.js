@@ -106,8 +106,11 @@ function load() {
       t.endedAt = t.endedAt || Date.now();
     }
   }
-  state.tasks = state.tasks.filter(t => t && t.id).slice(-400);
-  state.queue = state.queue.filter(tid => state.tasks.some(t => t.id === tid && (t.status === 'queued')));
+  state.tasks = retainTasks(state.tasks.filter(t => t && t.id));
+  state.seq = Math.max(Number(state.seq)||0,...state.tasks.map(t=>Number(/^t-(\d+)$/.exec(t.id)?.[1])||0));
+  const queued = new Set(state.tasks.filter(t => t.status === 'queued').map(t => t.id));
+  // Recover a task if the process crashed after dequeue but before spawn.
+  state.queue = [...new Set([...state.queue.filter(tid => queued.has(tid)), ...queued])];
   // Profiles/data copied from another OS keep old absolute project paths.
   if (repairStatePaths(state, { agents: AGENT_IDS, root: HOME_DIR })) saveNow();
   return state;
@@ -153,6 +156,20 @@ function publicAgent(a) {
   };
 }
 
+function retainTasks(tasks) {
+  const byId = new Map(tasks.map(t=>[t.id,t]));
+  const retained = new Set(tasks.filter(t => ['queued', 'running', 'retrying'].includes(t.status) || t.retryAt).map(t=>t.id));
+  for (const id of [...retained]) {
+    let parent = byId.get(id)?.parentTask;
+    while (parent && !retained.has(parent) && byId.has(parent)) {
+      retained.add(parent); parent = byId.get(parent).parentTask;
+    }
+  }
+  const live = tasks.filter(t=>retained.has(t.id));
+  const finished = tasks.filter(t => !retained.has(t.id)).slice(-400);
+  return [...live, ...finished].sort((a, b) => a.createdAt - b.createdAt);
+}
+
 function addTask(task) {
   const s = get();
   s.seq = (s.seq || 0) + 1;
@@ -163,7 +180,7 @@ function addTask(task) {
   task.checkpointStep = task.checkpointStep || 0;
   task.checkpointData = task.checkpointData || null;
   s.tasks.push(task);
-  s.tasks = s.tasks.slice(-400);
+  s.tasks = retainTasks(s.tasks);
   if (task.status === 'queued') s.queue.push(task.id);
   save();
   emit('task', task);
@@ -215,5 +232,5 @@ function snapshot() {
 
 module.exports = {
   bus, load, get, save, saveNow, flush, emit, agent, updateAgent, publicAgent,
-  addTask, task, updateTask, enqueue, dequeue, queuedTasks, tasks, snapshot
+  addTask, task, updateTask, enqueue, dequeue, queuedTasks, tasks, snapshot, retainTasks
 };

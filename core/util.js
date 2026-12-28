@@ -67,13 +67,16 @@ function dynamicSecrets() {
       const t = paths.authToken(id);
       if (t && String(t).length >= 6) out.add(String(t));
     }
-    const hub = path.join(paths.DIRS.data, 'hub.token');
-    const t = fs.readFileSync(hub, 'utf8').trim();
-    if (t.length >= 6) out.add(t);
-    const tg = JSON.parse(fs.readFileSync(path.join(paths.DIRS.data, 'telegram.json'), 'utf8'));
-    for (const v of [tg.botToken, ...Object.values(tg.botTokens || {})]) {
-      if (v && String(v).length >= 6) out.add(String(v));
-    }
+    try {
+      const t = fs.readFileSync(path.join(paths.DIRS.data, 'hub.token'), 'utf8').trim();
+      if (t.length >= 6) out.add(t);
+    } catch {}
+    try {
+      const tg = JSON.parse(fs.readFileSync(path.join(paths.DIRS.data, 'telegram.json'), 'utf8'));
+      for (const v of [tg.botToken, ...Object.values(tg.botTokens || {})]) {
+        if (v && String(v).length >= 6) out.add(String(v));
+      }
+    } catch {}
   } catch { /* some secrets may not exist yet */ }
   secretCache = { at: now, values: [...out] };
   return secretCache.values;
@@ -83,6 +86,7 @@ function redact(text) {
   if (text == null) return '';
   let s = String(text);
   for (const secret of dynamicSecrets()) s = s.split(secret).join('***');
+  s = s.replace(/\b\d{5,20}:[A-Za-z0-9_-]{20,}\b/g, '[bot-token]');
   s = s.replace(/\b(sk-[A-Za-z0-9_-]{8,})/g, 'sk-***');
   s = s.replace(/\b(github_pat_[A-Za-z0-9_]{8,})/g, 'github_pat_***');
   s = s.replace(/\b(ghp_[A-Za-z0-9]{8,})/g, 'ghp_***');

@@ -1,8 +1,9 @@
-﻿'use strict';
+'use strict';
 // Per-account Telegram notifications for task lifecycle events.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { DIRS, AGENT_IDS } = require('./paths');
 const { readJson, writeJson, redact } = require('./util');
 const log = require('./log');
@@ -26,6 +27,11 @@ function defaultConfig() {
     botTokens: {},
     chatId: '',
     adminId: '',
+    commandsEnabled: false,
+    includeDetails: false,
+    commandOffset: 0,
+    commandsSince: 0,
+    commandStatus: null,
     events: Object.values(EVENT_TYPES).reduce((acc, k) => { acc[k] = true; return acc; }, {}),
     debounceMs: AGGREGATE_WINDOW_MS,
     lastStatus: null
@@ -54,6 +60,10 @@ function publicConfig() {
     hasChatId: !!cfg.chatId,
     chatIdSet: !!cfg.chatId,
     adminIdSet: !!cfg.adminId,
+    primaryTokenSet: !!cfg.botToken,
+    commandsEnabled: !!cfg.commandsEnabled,
+    includeDetails: !!cfg.includeDetails,
+    commandStatus: cfg.commandStatus || null,
     events: cfg.events,
     debounceMs: cfg.debounceMs || AGGREGATE_WINDOW_MS,
     lastStatus: cfg.lastStatus || null
@@ -81,10 +91,10 @@ function formatMessage(event, data) {
   const t = escapeHtml(d.taskId || '—');
   const templates = {
     [EVENT_TYPES.TASK_DONE]: () => '\u2705 <b>Task completed</b>\nAccount: ' + a + '\nNew task: ' + t + '\nDuration: ' + formatDuration(d.durationMs),
-    [EVENT_TYPES.TASK_ERROR]: () => '\u274C <b>Task failed</b>\nAccount: ' + a + '\nNew task: ' + t + '\nReason: ' + escapeHtml(d.error || 'unknown'),
-    [EVENT_TYPES.TASK_NEED_INPUT]: () => '\u2753 <b>Input required</b>\nAccount: ' + a + '\nNew task: ' + t + '\nHint: ' + escapeHtml(d.prompt || 'awaiting input'),
+    [EVENT_TYPES.TASK_ERROR]: () => '\u274C <b>Task failed</b>\nAccount: ' + a + '\nNew task: ' + t + '\nReason: ' + escapeHtml(d.error || 'see local dashboard'),
+    [EVENT_TYPES.TASK_NEED_INPUT]: () => '\u2753 <b>Input required</b>\nAccount: ' + a + '\nNew task: ' + t + '\nHint: ' + escapeHtml(d.prompt || 'see local dashboard'),
     [EVENT_TYPES.QUOTA_EXHAUSTED]: () => '\u26A0\uFE0F <b>Quota exhausted</b>\nAccount: ' + a + '\nLimit: ' + escapeHtml(d.limit || '—') + '\nReset: ' + (d.resetAt ? new Date(d.resetAt).toLocaleString('en-US') : 'unknown'),
-    [EVENT_TYPES.ORCHESTRATOR_STOPPED]: () => '\uD83D\uDED1 <b>Orchestrator stopped</b>\nReason: ' + escapeHtml(d.reason || 'unknown')
+    [EVENT_TYPES.ORCHESTRATOR_STOPPED]: () => '\uD83D\uDED1 <b>Orchestrator stopped</b>\nReason: ' + escapeHtml(d.reason || 'see local dashboard')
   };
   const fn = templates[event];
   // Unknown events must never dump arbitrary data into the chat.
@@ -92,29 +102,42 @@ function formatMessage(event, data) {
 }
 
 function apiBase() {
-  return process.env.TG_API_BASE || 'https://api.telegram.org';
+  const override = process.env.TG_API_BASE;
+  if (!override) {
+    if (process.env.NK_FAKE_KILO === '1' || process.env.NK_FAKE_MODELS === '1') throw new Error('Fake mode requires an explicit loopback Telegram transport');
+    return 'https://api.telegram.org';
+  }
+  // A test transport is never allowed to forward real bot credentials.
+  const u = new URL(override);
+  if (process.env.NK_FAKE_KILO === '1' && u.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) return u.origin;
+  throw new Error('TG_API_BASE is a loopback-only test setting');
 }
 function fetchImpl() {
   return global.__nkTelegramFetch || fetch;
 }
 
-async function callApi(token, method, body) {
+async function callApi(token, method, body, timeout = 10000) {
+  if (!/^\d{5,20}:[A-Za-z0-9_-]{20,}$/.test(token)) throw Object.assign(new Error('Invalid bot token'), { status: 400 });
   const url = apiBase() + '/bot' + token + '/' + method;
-  const safeBody = body && typeof body.text === 'string' ? { ...body, text: redact(body.text) } : body;
-  const res = await fetchImpl()(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: safeBody ? JSON.stringify(safeBody) : undefined,
-    signal: AbortSignal.timeout(10000)
-  });
-  const text = await res.text();
+  const safeBody = body && typeof body.text === 'string' ? { ...body, text: redact(body.text).slice(0, 4000) } : body;
+  let res;
+  try {
+    res = await fetchImpl()(url, {
+      method: 'POST', redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: safeBody ? JSON.stringify(safeBody) : undefined,
+      signal: AbortSignal.timeout(timeout)
+    });
+  } catch { throw Object.assign(new Error('Telegram connection failed'), { transient: true }); }
   let json = null;
-  try { json = JSON.parse(text); } catch {}
-  if (!res.ok) {
-    const err = new Error('HTTP ' + res.status);
-    err.status = res.status;
+  try { json = await res.json(); } catch {}
+  if (!res.ok || !json || json.ok !== true) {
+    const status = Number(json && json.error_code) || res.status || 0;
+    const err = new Error('Telegram HTTP ' + status);
+    err.status = status;
     err.retryAfter = json && json.parameters && json.parameters.retry_after;
-    err.description = json && json.description;
+    // API descriptions and request URLs may contain secrets. Don't persist them.
     throw err;
   }
   return json;
@@ -128,19 +151,22 @@ async function sendTelegram(text, account) {
     await callApi(token, 'sendMessage', {
       chat_id: cfg.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true
     });
-    setStatus({ ok: true, at: Date.now(), account: account || 'all' });
+    setStatus({ ok: true, at: Date.now(), account: account || 'all' },routeSignature(cfg));
     return { ok: true };
   } catch (e) {
-    const msg = 'HTTP ' + (e.status || '?') + (e.description ? ': ' + e.description : '');
+    const msg = e.status ? 'HTTP ' + e.status : 'Telegram connection failed';
     log.warn('Telegram send failed: ' + msg);
-    setStatus({ ok: false, at: Date.now(), error: msg });
-    return { ok: false, error: msg, status: e.status, retryAfter: e.retryAfter };
+    setStatus({ ok: false, at: Date.now(), error: msg },routeSignature(cfg));
+    return { ok: false, error: msg, status: e.status, retryAfter: e.retryAfter, transient: !!e.transient };
   }
 }
 
-function setStatus(status) {
+function routeSignature(cfg) { return crypto.createHash('sha256').update(JSON.stringify([cfg.chatId,cfg.botToken,cfg.botTokens,cfg.includeDetails])).digest('hex'); }
+
+function setStatus(status, route) {
   try {
     const cfg = loadConfig();
+    if (route && routeSignature(cfg)!==route) return;
     cfg.lastStatus = status;
     saveConfig(cfg);
   } catch {}
@@ -162,11 +188,24 @@ function flushAggregate(key) {
   doSend(item.event, item.data, text);
 }
 
+function safeEventData(data, details) {
+  const d = data || {};
+  const out = {};
+  for (const key of ['account', 'taskId', 'durationMs', 'limit', 'resetAt']) {
+    if (d[key] !== undefined) out[key] = typeof d[key] === 'string' ? redact(d[key]).slice(0, 100) : d[key];
+  }
+  if (details) for (const key of ['error', 'reason', 'prompt']) {
+    if (d[key]) out[key] = redact(String(d[key])).slice(0, 400);
+  }
+  return out;
+}
+
 function notify(event, data) {
   const cfg = loadConfig();
-  if (!cfg.enabled || cfg.events[event] === false) return;
+  if (!cfg.enabled || !Object.values(EVENT_TYPES).includes(event) || cfg.events[event] === false) return;
+  data = safeEventData(data, cfg.includeDetails);
   const key = aggregateKey(event, data);
-  const windowMs = Math.max(100, Number(cfg.debounceMs) || AGGREGATE_WINDOW_MS);
+  const windowMs = Math.max(100, Math.min(300000, Number(cfg.debounceMs) || AGGREGATE_WINDOW_MS));
   const now = Date.now();
   const item = aggregates.get(key);
   if (item) {
@@ -189,62 +228,79 @@ function loadRetries() {
   retryLoaded = true;
   const cfg = loadConfig();
   for (const item of (cfg.retryQueue || [])) {
-    if (item && item.nextAt) retryQueue.push(item);
+    if (item && item.nextAt && item.route===routeSignature(cfg) && Object.values(EVENT_TYPES).includes(item.event)) retryQueue.push({ ...item, data: safeEventData(item.data, cfg.includeDetails) });
   }
 }
 function saveRetries() {
   try {
     const cfg = loadConfig();
-    cfg.retryQueue = retryQueue.slice(0, 50);
+    cfg.retryQueue = retryQueue.sort((a,b) => a.nextAt-b.nextAt).slice(0, 50);
     saveConfig(cfg);
   } catch {}
 }
 
+function shouldRetry(result) {
+  return !!(result.transient || result.status === 429 || result.status >= 500);
+}
+
+function nextRetry(result, attempt) {
+  const delay = result.retryAfter !== null && result.retryAfter !== undefined
+    ? Math.max(0, Number(result.retryAfter) || 0) * 1000 + 300
+    : Math.min(60000, 5000 * Math.pow(2, attempt));
+  return Date.now() + delay;
+}
+
 async function doSend(event, data, textOverride) {
+  const cfg = loadConfig();
+  if (!cfg.enabled || cfg.events[event] === false) return;
   const text = textOverride || formatMessage(event, data);
   const r = await sendTelegram(text, data && data.account);
-  if (!r.ok) {
-    const delay = r.retryAfter
-      ? Math.min(Number(r.retryAfter) * 1000, 60000) + 300
-      : 5000 * Math.pow(2, 1);
-    retryQueue.push({ event, data: data || {}, attempt: 1, nextAt: Date.now() + delay });
+  if (!r.ok && shouldRetry(r) && routeSignature(loadConfig())===routeSignature(cfg)) {
+    loadRetries();
+    retryQueue.push({ event, route:routeSignature(cfg), data: safeEventData(data, cfg.includeDetails), attempt: 1, nextAt: nextRetry(r,1) });
     saveRetries();
   }
 }
 
-function processRetryQueue() {
-  loadRetries();
-  const now = Date.now();
-  while (retryQueue.length && retryQueue[0].nextAt <= now) {
-    const item = retryQueue.shift();
-    saveRetries();
-    sendTelegram(formatMessage(item.event, item.data), item.data.account).then(r => {
-      if (!r.ok && item.attempt < 3) {
-        const delay = r.retryAfter
-          ? Math.min(Number(r.retryAfter) * 1000, 60000) + 300
-          : Math.pow(2, item.attempt) * 5000;
-        retryQueue.push({ ...item, attempt: item.attempt + 1, nextAt: Date.now() + delay });
-      } else if (!r.ok) {
-        log.error('Telegram retry exhausted: ' + item.event);
+let processingRetries = false;
+async function processRetryQueue() {
+  if (processingRetries) return;
+  processingRetries = true;
+  try {
+    loadRetries();
+    retryQueue.sort((a,b) => a.nextAt-b.nextAt);
+    const cfg = loadConfig();
+    if (!cfg.enabled) { if (retryQueue.length) { retryQueue.length = 0; saveRetries(); } return; }
+    // Persist dequeue AFTER processing: transient failure survives restart.
+    while (retryQueue.length && retryQueue[0].nextAt <= Date.now()) {
+      const item = retryQueue.shift();
+      if (loadConfig().events[item.event] === false || item.route!==routeSignature(loadConfig())) { saveRetries(); continue; }
+      const r = await sendTelegram(formatMessage(item.event, item.data), item.data.account);
+      if (!r.ok && shouldRetry(r) && item.attempt < 3 && item.route===routeSignature(loadConfig())) {
+        retryQueue.push({ ...item, attempt: item.attempt + 1, nextAt: nextRetry(r,item.attempt+1) });
       }
       saveRetries();
-    });
-  }
+      retryQueue.sort((a,b) => a.nextAt-b.nextAt);
+    }
+  } finally { processingRetries = false; }
 }
 
-setInterval(processRetryQueue, 5000).unref();
+setInterval(() => processRetryQueue().catch(() => {}), 1000).unref();
 
 function configuredAccounts(cfg) {
-  return Object.keys(cfg.botTokens || {}).filter(acc => !!cfg.botTokens[acc]);
+  return Object.keys(cfg.botTokens || {}).filter(acc => AGENT_IDS.includes(acc) && !!cfg.botTokens[acc]);
 }
 
 async function testTelegram(account) {
   if (!account) return testAllTelegram();
+  if (!AGENT_IDS.includes(account)) return { ok: false, error: 'Unknown account' };
   return sendTelegram('\uD83E\uDDEA <b>Test</b> ' + account + ': sent by this account bot', account);
 }
 
 async function testAllTelegram() {
-  const accounts = configuredAccounts(loadConfig());
+  const cfg = loadConfig();
+  const accounts = configuredAccounts(cfg);
+  if (!accounts.length && cfg.botToken) { const r=await sendTelegram('<b>Kilohub test</b>',null);return {ok:r.ok,results:[{account:'primary',ok:r.ok,error:r.error||null}]}; }
   const results = [];
   for (const acc of accounts) {
     const r = await sendTelegram('\uD83E\uDDEA <b>Test</b> ' + acc + ': bot working', acc);
@@ -285,20 +341,20 @@ function importFromKiloHub() {
   const env = parseEnv(fs.readFileSync(envPath, 'utf8'));
   const cfg = loadConfig();
   let imported = false;
-  if (env.TG_CHAT_ID && !cfg.chatId) { cfg.chatId = env.TG_CHAT_ID; imported = true; }
-  if (env.TG_ADMIN_ID && !cfg.adminId) { cfg.adminId = env.TG_ADMIN_ID; imported = true; }
+  if (validChat(env.TG_CHAT_ID) && !cfg.chatId) { cfg.chatId = env.TG_CHAT_ID; imported = true; }
+  if (validChat(env.TG_ADMIN_ID) && !String(env.TG_ADMIN_ID).startsWith('-') && !cfg.adminId) { cfg.adminId = env.TG_ADMIN_ID; imported = true; }
   if (!cfg.botTokens) cfg.botTokens = {};
   for (const acc of AGENT_IDS) {
-    if (env[acc] && cfg.botTokens[acc] !== env[acc]) {
+    if (validToken(env[acc]) && !looksLikeTestToken(env[acc]) && !cfg.botTokens[acc]) {
       cfg.botTokens[acc] = env[acc]; imported = true;
     }
   }
   if (!cfg.botToken) {
     for (const acc of AGENT_IDS) {
-      if (env[acc]) { cfg.botToken = env[acc]; break; }
+      if (validToken(env[acc]) && !looksLikeTestToken(env[acc])) { cfg.botToken = env[acc]; imported = true; break; }
     }
   }
-  if (imported) saveConfig(cfg);
+  if (imported) { clearDeliveryQueue(); cfg.retryQueue=[]; saveConfig(cfg); }
   return {
     ok: true, imported,
     hasToken: !!cfg.botToken,
@@ -314,23 +370,89 @@ function looksLikeTestToken(value) {
   return /^(999999:|TEST_|sk-ui-|FAKE_)/i.test(String(value || ''));
 }
 
+function validToken(value) {
+  return /^\d{5,20}:[A-Za-z0-9_-]{20,}$/.test(String(value || ''));
+}
+function validChat(value) { return /^-?\d{1,20}$/.test(String(value || '')); }
+function clearDeliveryQueue() {
+  for (const item of aggregates.values()) clearTimeout(item.timer);
+  aggregates.clear();
+  retryQueue.length = 0;
+  retryLoaded = true;
+}
 function updateConfig(patch) {
   const cfg = loadConfig();
   const p = patch || {};
-  const next = { ...cfg, ...p };
-  // A masked value in the request means "keep the existing secret".
-  if (p.botTokens) {
-    next.botTokens = { ...(cfg.botTokens || {}) };
-    for (const [acc, val] of Object.entries(p.botTokens)) {
-      if (!val || val === '••••••••') continue;
-      if (looksLikeTestToken(val)) {
-        throw new Error('Rejected test token for ' + acc + ' — use a real bot token');
-      }
-      next.botTokens[acc] = val;
+  const next = { ...cfg, botTokens: { ...(cfg.botTokens || {}) }, events: { ...cfg.events } };
+  for (const field of ['enabled','commandsEnabled','includeDetails']) {
+    if (Object.hasOwn(p,field)) {
+      if (typeof p[field] !== 'boolean') throw new Error(field + ' must be true or false');
+      next[field] = p[field];
     }
+  }
+  for (const field of ['chatId','adminId']) {
+    if (!Object.hasOwn(p,field) || p[field] === '••••••••') continue;
+    const value = String(p[field] || '').trim();
+    if (value && (!validChat(value) || (field === 'adminId' && value.startsWith('-')))) throw new Error('Invalid ' + field);
+    next[field] = value;
+  }
+  const tokenUpdate = (value, label) => {
+    if (looksLikeTestToken(value)) throw new Error('Rejected test token for ' + label + ' — use a real bot token');
+    if (value !== null && value !== '' && !validToken(value)) throw new Error('Invalid bot token for ' + label);
+    return String(value || '');
+  };
+  if (Object.hasOwn(p,'botToken') && p.botToken !== '••••••••') next.botToken = tokenUpdate(p.botToken,'primary');
+  if (p.botTokens !== undefined) {
+    if (!p.botTokens || typeof p.botTokens !== 'object' || Array.isArray(p.botTokens)) throw new Error('Invalid bot tokens');
+    for (const [acc,val] of Object.entries(p.botTokens)) {
+      if (!AGENT_IDS.includes(acc)) throw new Error('Unknown account: ' + acc);
+      if (val === '••••••••') continue;
+      next.botTokens[acc] = tokenUpdate(val,acc);
+    }
+  }
+  if (p.events !== undefined) {
+    for (const k of Object.values(EVENT_TYPES)) if (Object.hasOwn(p.events,k)) {
+      if (typeof p.events[k] !== 'boolean') throw new Error('Invalid event option');
+      next.events[k] = p.events[k];
+    }
+  }
+  if (Object.hasOwn(p,'debounceMs')) {
+    const n = Number(p.debounceMs);
+    if (!Number.isFinite(n) || n < 100 || n > 300000) throw new Error('Grouping window must be 100–300000 ms');
+    next.debounceMs = n;
+  }
+  if (next.enabled && (!validChat(next.chatId) || ![next.botToken,...Object.values(next.botTokens)].some(validToken))) {
+    throw new Error('Set a valid chat ID and at least one bot token before enabling notifications');
+  }
+  if (next.commandsEnabled && (!validToken(next.botToken) || !validChat(next.chatId) || !validChat(next.adminId))) {
+    throw new Error('Commands require the primary bot token, chat ID and admin ID');
+  }
+  const destinationChanged = cfg.chatId !== next.chatId || cfg.botToken !== next.botToken ||
+    JSON.stringify(cfg.botTokens) !== JSON.stringify(next.botTokens);
+  if (destinationChanged || !next.enabled || cfg.includeDetails !== next.includeDetails) {
+    clearDeliveryQueue();
+    next.retryQueue = [];
+  }
+  if (destinationChanged || cfg.adminId !== next.adminId || cfg.commandsEnabled !== next.commandsEnabled) {
+    next.commandOffset = 0;
+    next.commandsSince = Date.now();
+    next.commandStatus = null;
   }
   saveConfig(next);
   return publicConfig();
+}
+
+// Private panel-only polling state. Never expose token or numeric IDs to dashboard views.
+function invalidateRouting() {
+  clearDeliveryQueue();
+  const cfg=loadConfig(); cfg.retryQueue=[]; cfg.commandOffset=0; cfg.commandsSince=Date.now(); cfg.commandStatus=null;
+  saveConfig(cfg);
+}
+function controlConfig() { return loadConfig(); }
+function saveControlState(patch) {
+  const cfg = loadConfig();
+  for (const key of ['commandOffset','commandStatus']) if (Object.hasOwn(patch,key)) cfg[key] = patch[key];
+  saveConfig(cfg);
 }
 
 module.exports = {
@@ -344,6 +466,6 @@ module.exports = {
   importFromKiloHub,
   getConfig,
   updateConfig,
-  publicConfig,
+  publicConfig, callApi, controlConfig, saveControlState, processRetryQueue, invalidateRouting,
   flushAll: () => { for (const key of Array.from(aggregates.keys())) flushAggregate(key); }
 };

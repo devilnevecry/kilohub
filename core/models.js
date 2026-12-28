@@ -46,6 +46,7 @@ function fakeModels() {
 }
 
 let cat = { at: 0, models: [], error: null, source: 'none' };
+let inflight = null;
 
 function cliId(id) { return String(id).startsWith('kilo/') ? String(id) : 'kilo/' + id; }
 
@@ -112,7 +113,7 @@ function presets(models) {
 
 async function fetchCatalog(force) {
   if (!force && cat.at && Date.now() - cat.at < TTL) return cat;
-  if (process.env.NK_FAKE_MODELS === '1') {
+  if (process.env.NK_FAKE_MODELS === '1' || process.env.NK_FAKE_KILO === '1') {
     cat = { at: Date.now(), models: fakeModels(), error: null, source: 'fake' };
     return cat;
   }
@@ -147,8 +148,7 @@ async function fetchCatalog(force) {
   return cat;
 }
 
-async function get(force) {
-  const c = await fetchCatalog(force);
+function view(c) {
   return {
     at: c.at,
     error: c.error,
@@ -158,6 +158,21 @@ async function get(force) {
     models: c.models,
     presets: presets(c.models)
   };
+}
+
+function peek() {
+  if (process.env.NK_FAKE_MODELS === '1' || process.env.NK_FAKE_KILO === '1') {
+    if (cat.source !== 'fake') cat={at:Date.now(),models:fakeModels(),error:null,source:'fake'};
+  } else if (!cat.at) {
+    const cached=readJson(CACHE_FILE,null);
+    if (cached && Array.isArray(cached.models)) cat={at:cached.at||0,models:cached.models,error:null,source:'cache'};
+  }
+  return view(cat);
+}
+
+async function get(force) {
+  if (!inflight) inflight=fetchCatalog(force).finally(()=>{inflight=null;});
+  return view(await inflight);
 }
 
 function findModel(models, ref) {
@@ -191,4 +206,4 @@ function applyPreset(accounts, roleId) {
   return { ...p, accounts: list };
 }
 
-module.exports = { ROLES, get, presets, resolvePreset, findModel, setModel, applyPreset, pickVariant, cliId };
+module.exports = { ROLES, get, peek, presets, resolvePreset, findModel, setModel, applyPreset, pickVariant, cliId };

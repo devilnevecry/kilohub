@@ -119,9 +119,9 @@ function findKilo() {
 }
 
 function installKiloCli() {
-  const npm = WIN ? 'npm.cmd' : 'npm';
+  const npm=require('../core/proc').npmInvocation('npm',['install','-g','@kilocode/cli']);
   console.log('  ' + C.d + 'npm install -g @kilocode/cli' + C.x);
-  const r = spawnSync(npm, ['install', '-g', '@kilocode/cli'], { stdio: 'inherit', shell: WIN });
+  const r = spawnSync(npm.file,npm.args,{stdio:'inherit',windowsHide:true});
   return r.status === 0;
 }
 
@@ -162,7 +162,7 @@ async function main() {
       } else if (!install && flags.yes) {
         install = true;
       }
-      if (install) {
+      if (install && !flags.dryRun) {
         if (installKiloCli()) kilo = findKilo();
         if (!kilo.bin) {
           bad('Kilo CLI still missing. Install manually: npm i -g @kilocode/cli');

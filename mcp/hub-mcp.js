@@ -27,6 +27,7 @@ async function api(pathname, opts) {
     headers: {
       'X-NK-Token': t,
       'X-NK-Agent': AGENT,
+      ...(process.env.NK_TASK_ID ? { 'X-NK-Task': process.env.NK_TASK_ID } : {}),
       'Content-Type': 'application/json',
       Accept: 'application/json'
     },
@@ -129,12 +130,11 @@ async function callTool(name, args) {
     const created = await api('/api/hub/delegate', { method: 'POST', body });
     if (a.wait && created.tasks && created.tasks.length) {
       const timeout = Math.min(300, Math.max(10, Number(a.timeout_sec) || 300));
-      const results = [];
-      for (const t of created.tasks) {
+      const results = await Promise.all(created.tasks.map(async t => {
         try {
-          results.push(await api('/api/hub/wait?id=' + encodeURIComponent(t.id) + '&timeout=' + timeout * 1000, { timeout: (timeout + 15) * 1000 }));
-        } catch (e) { results.push({ id: t.id, error: e.message }); }
-      }
+          return await api('/api/hub/wait?id=' + encodeURIComponent(t.id) + '&timeout=' + timeout * 1000, { timeout: (timeout + 15) * 1000 });
+        } catch (e) { return { id: t.id, error: e.message }; }
+      }));
       return textResult({ created, results });
     }
     return textResult(created);
@@ -159,9 +159,10 @@ async function handle(msg) {
   if (!msg || msg.jsonrpc !== '2.0') return;
   const id = msg.id;
   const method = msg.method;
+  if (id === undefined) return;
   if (method === 'initialize') {
     return ok(id, {
-      protocolVersion: (msg.params && msg.params.protocolVersion) || '2024-11-05',
+      protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(msg.params && msg.params.protocolVersion) ? msg.params.protocolVersion : '2025-11-25',
       capabilities: { tools: {} },
       serverInfo: { name: 'kilohub-hub', version: '1.0.0' }
     });
@@ -188,6 +189,7 @@ let buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
   buf += chunk;
+  if (buf.length > 1024 * 1024) { buf = ''; rpcError(null, -32700, 'Message too large'); return; }
   let idx;
   while ((idx = buf.indexOf('\n')) !== -1) {
     const line = buf.slice(0, idx).trim();

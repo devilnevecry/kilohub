@@ -1032,3 +1032,61 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 3
 .q-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(125px,100%), 1fr)); gap: 10px; margin: 16px 0; }
 .q-row input { width: 100%; }
 .q-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Kilohub / Tracery. Quiet, warm-neutral surfaces with a restrained
+   burgundy accent; true ASCII ornament stays separate from controls. */
+:root {
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --font-mono: "SFMono-Regular", "Cascadia Mono", Consolas, Monaco, monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #151117; --bg-elevated: #221b23; --bg-hover: #2e242e; --bg-active: #3a2d3a;
+  --panel: #201a22; --panel-solid: #201a22; --panel-2: #282029; --panel-hover: #302630;
+  --glass-bg: #211b23; --glass-border: #42333e; --glass-blur: none;
+  --text: #f1eaf0; --text-2: #dacdd7; --text-3: #c5b5c1; --text-muted: #ad9eaa;
+  --text-inverse: #151117; --line: #443743; --line-soft: #2e252e; --line-strong: #685460;
+  --accent: #d8a9b8; --accent-hover: #e5c1cb; --accent-active: #c995a7;
+  --accent-soft: #583944; --focus-color: #e7b6c8;
+  --green: #8ac49d; --green-soft: #263e32; --red: #f4a0ab; --red-soft: #462832;
+  --amber: #e8bd84; --amber-soft: #493822;
+  --glow: radial-gradient(ellipse 80% 60% at 50% -10%, #2d1e2b60 0%, transparent 65%);
+}
+:root[data-theme="light"] {
+  --bg: #f5f0ed; --bg-elevated: #fffaf7; --bg-hover: #eee4e2; --bg-active: #e4d6d7;
+  --panel: #fffbf8; --panel-solid: #fffbf8; --panel-2: #f7f1ee; --panel-hover: #f0e6e4;
+  --glass-bg: #f9f4f1; --glass-border: #d8c7c4; --glass-blur: none;
+  --text: #29232b; --text-2: #443a43; --text-3: #60515b; --text-muted: #685860;
+  --text-inverse: #f5f0ed; --line: #d6c7c8; --line-soft: #e7dbda; --line-strong: #b6a3a8;
+  --accent: #78354f; --accent-hover: #63263f; --accent-active: #522035;
+  --accent-soft: #ecdae2; --focus-color: #78354f;
+  --green: #276440; --green-soft: #dcece1; --red: #972845; --red-soft: #f5dce3;
+  --amber: #805117; --amber-soft: #f4e4cc;
+  --glow: radial-gradient(ellipse 80% 60% at 50% -10%, #ddc1cd30 0%, transparent 65%);
+}
+.wordmark { letter-spacing: -.045em; font-weight: 650; }
+.wordmark svg { width: 30px; }
+.workspace-kicker {
+  font: 600 10px/1.8 var(--font-mono);
+  letter-spacing: .16em; text-align: center; margin: 0 0 12px; color: var(--text-muted);
+}
+.workspace-kicker span { color: var(--accent); font-weight: 700; }
+#question { font-weight: 580; letter-spacing: -.055em; }
+.composer {
+  border-radius: 16px;
+  box-shadow: 0 20px 48px rgba(0,0,0,.10),0 3px 8px rgba(0,0,0,.06);
+}
+#submit, .workspace .targets .seg { border-radius: 9px; }
+.stage #asciiCanvas { height: min(48%,490px); opacity: .83; }
+.top-actions .btn.icon { border-radius: 8px; }
+.top-actions .btn.icon:hover { color: var(--accent); }
+.avatar { border-radius: 9px; }
+@media(max-width:600px) {
+  .workspace-kicker { font-size:9px; letter-spacing:.1em; }
+  .stage #asciiCanvas { height:28%; opacity:.65; }
+}
+@media(prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation-duration:.001ms !important; transition-duration:.001ms !important; scroll-behavior:auto !important; }
+}

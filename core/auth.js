@@ -17,7 +17,7 @@ const UNKNOWN_TTL = 60 * 1000;      // short cache for network errors
 
 const cache = new Map();            // agent -> last result
 
-function fakeAuth() { return process.env.NK_FAKE_MODELS === '1' || process.env.NK_FAKE_AUTH === '1'; }
+function fakeAuth() { return process.env.NK_FAKE_KILO === '1' || process.env.NK_FAKE_MODELS === '1' || process.env.NK_FAKE_AUTH === '1'; }
 
 function tokenFor(aid) { return authToken(aid); }
 
@@ -61,8 +61,7 @@ function probeModel() {
 
 function probeCandidates() {
   const first = probeModel();
-  const base = ['particle-ai/particle-1:free', 'kilo-auto/free', 'reflection/beam-free'];
-  return Array.from(new Set([first, ...base]));
+  return [first]; // Explicit Verify authorizes one minimal request, not a fallback batch.
 }
 
 function countProbe(aid, status, code) {
@@ -145,9 +144,18 @@ async function check(aid, force) {
   const mem = cache.get(aid);
   const disk = readStatusFile()[aid];
   const prev = mem && (!disk || (mem.at || 0) >= (disk.at || 0)) ? mem : disk;
-  if (!force && prev && prev.at) {
+  if (!force && prev && prev.at && (!info.mtime || prev.at >= info.mtime)) {
     const ttl = prev.ok ? OK_TTL : (prev.needLogin ? BAD_TTL : UNKNOWN_TTL);
     if (Date.now() - prev.at < ttl) { cache.set(aid, prev); return prev; }
+  }
+  if (!force) {
+    // Opening the dashboard or background polling must not spend inference
+    // credits. Local presence is not a claim that the token still works.
+    const out = { ...base, mode: 'local', ok: false, needLogin: !!info.expired,
+      error: info.expired ? 'Profile token expired — sign in' : null,
+      note: 'Token present; click Verify to run a minimal inference request' };
+    cache.set(aid,out);
+    return out;
   }
   const r = await probeInference(aid);
   const out = { ...base, ...r };
@@ -169,7 +177,7 @@ async function checkAll(force) {
 async function tokenForAny() {
   for (const a of AGENT_IDS) {
     const t = tokenFor(a);
-    if (t) return { agent: a, token: t };
+    if (t && !tokenInfo(a).expired && !cache.get(a)?.needLogin) return { agent: a, token: t };
   }
   return null;
 }

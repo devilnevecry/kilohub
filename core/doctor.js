@@ -41,6 +41,8 @@ function diagnose() {
     add(id + ': authentication', hasAuth(id) ? 'ok' : 'warn', hasAuth(id) ? 'token present' : 'missing token — sign in (kilo auth login)');
     add(id + ': kilo.json', fs.existsSync(p.kiloConfig) ? 'ok' : 'warn', fs.existsSync(p.kiloConfig) ? p.kiloConfig : 'missing — run repair or sync');
     add(id + ': gitconfig', fs.existsSync(p.gitconfig) ? 'ok' : 'warn', fs.existsSync(p.gitconfig) ? 'ok' : 'no');
+    const active = require('./util').readJson(path.join(DIRS.active,id+'.json'),null);
+    if (active && require('./proc').pidAlive(Number(active.pid)) && (!active.identity || !require('./proc').processIdentity(Number(active.pid)))) add(id+': previous process','warn','Inspect PID '+active.pid+' before restarting Kilohub.');
     add(id + ': kilo.db', fs.existsSync(p.db) ? 'ok' : 'warn', fs.existsSync(p.db) ? 'ok' : 'missing (created on first launch Kilo)');
   }
 

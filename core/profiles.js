@@ -128,7 +128,8 @@ function remapStateObject(st, delNum, count) {
   st.agents = agents;
   for (const t of (st.tasks || [])) {
     const n = accountNumber(t && t.account);
-    if (n && n > delNum) t.account = 'account' + (n - 1);
+    if (n === delNum) { t.formerAccount=t.account; t.accountRemoved=true; }
+    if (n && n > delNum) { t.project=fixProjectPath(t.project,t.account,'account'+(n-1)); t.account='account'+(n-1); }
   }
 }
 

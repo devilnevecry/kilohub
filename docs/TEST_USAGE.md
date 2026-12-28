@@ -5,8 +5,9 @@ Use a current Node.js 22 LTS patch or newer. Run from the checkout root.
 ```sh
 npm ci
 npm run lint
-node --test tests/profile-cli.test.js
+node --test tests/profile-cli.test.js tests/reliability.test.js
 npm test
+npm run test:reliability
 npx playwright install chromium
 npm run test:ui
 npm run check:release
@@ -15,14 +16,14 @@ npm audit --audit-level=high
 
 If the browser CDN is unavailable, use an installed Chromium with `KILOHUB_CHROMIUM=/usr/bin/chromium npm run test:ui`. This disables video recording and keeps failure screenshots.
 
-The integration suite starts local servers, creates disposable Git repositories and simulates the CLI, gateway and Telegram. The UI suite uses a single Chromium worker. The suites reset their own homes under `data/_test-home` and `data/_ui-test-home`. Do not use those paths for personal data or run two copies of the same suite concurrently.
+The integration suite starts local servers, creates disposable Git repositories and simulates the CLI, gateway and Telegram. Fake mode refuses production Telegram endpoints; only an explicit loopback transport is allowed. The reliability suite covers durable queue recovery, process identity, scoped MCP, remote JSON-RPC, private bot confirmation and shared-directory serialization. The UI suite uses a single Chromium worker. The suites reset their own homes under `data/_test-home` and `data/_ui-test-home`. Do not use those paths for personal data or run two copies of the same suite concurrently.
 
 ## Local simulation
 
 On a POSIX shell, start an isolated dashboard without signing in.
 
 ```sh
-NK_HOME="$(mktemp -d)" NK_FAKE_KILO=1 NK_FAKE_MODELS=1 NK_NO_TERMINAL=1 npm start
+NK_HOME="$(mktemp -d)" NK_FAKE_KILO=1 NK_FAKE_MODELS=1 NK_NO_TERMINAL=1 TG_API_BASE=http://127.0.0.1:9 npm start
 ```
 
 Check the printed address and request `/api/health`. Confirm the response has `ok` set to true. Submit a task, check the status transition in History and open the output. Simulation exercises scheduling and rendering without paid inference. Stop with Ctrl+C.

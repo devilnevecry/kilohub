@@ -2,13 +2,14 @@
   "name": "kilohub",
   "version": "1.1.0",
   "private": true,
-  "description": "Kilohub — local workspace for multiple accounts in Kilo CLI",
+  "description": "Local multi-agent workspace for Kilo CLI, Git worktrees, MCP orchestration, and Telegram notifications",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/l0s33r/kilohub"
   },
   "main": "core/server.js",
+  "keywords": ["kilo-cli", "kilocode", "multi-agent", "mcp", "git-worktree", "telegram-bot", "local-first"],
   "scripts": {
     "start": "node core/server.js",
     "launch": "node bin/launch.js",
@@ -18,6 +19,7 @@
     "check:release": "node scripts/check-release.js",
     "smoke": "node tests/smoke.js",
     "test": "node tests/run-tests.js",
+    "test:reliability": "node --test tests/reliability.test.js",
     "test:ui": "playwright test",
     "lint": "eslint core bin mcp tests web eslint.config.js --max-warnings 100"
   },

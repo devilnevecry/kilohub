@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -21,6 +21,7 @@ const providers = require('./providers');
 const profiles = require('./profiles');
 const doctor = require('./doctor');
 const telegram = require('./telegram');
+const telegramControl = require('./telegram-control');
 const log = require('./log');
 
 const VERSION = require('../package.json').version;
@@ -175,7 +176,7 @@ function publicTask(t) {
     pid: t.pid || null,
     exitCode: t.exitCode, error: t.error || null, tool: t.tool || null, toolStatus: t.toolStatus || null,
     steps: t.steps || 0, tokens: t.tokens || 0, sessionID: t.sessionID || null,
-    source: t.source || 'ui', parentTask: t.parentTask || null, reassignedFrom: t.reassignedFrom || [],
+    source: t.source || 'ui', accountRemoved:!!t.accountRemoved, formerAccount:t.formerAccount || null, parentTask: t.parentTask || null, reassignedFrom: t.reassignedFrom || [],
     overlaps: t.overlaps || [], note: t.note || null, pin: !!t.pin, durationMs: t.durationMs || null,
     checkpointStep: t.checkpointStep || 0, checkpointData: t.checkpointData || null,
     retryCount: t.retryCount || 0, retryOf: t.retryOf || null, retryAt: t.retryAt || null,
@@ -185,7 +186,7 @@ function publicTask(t) {
 }
 
 async function snapshot() {
-  const cat = await models.get(false);
+  const cat = models.peek();
   const agents = AGENT_IDS.map(a => {
     const ag = S.agent(a);
     const st = quota.status(a);
@@ -253,10 +254,10 @@ function watchLogin(aid) {
       clearInterval(timer);
       loginWatch.delete(aid);
       try {
-        const r = await auth.check(aid, true);
+        const r = await auth.check(aid, false);
         authState[aid] = r;
         sendEvent('auth', { [aid]: r });
-        if (r.ok) { try { config.syncAgent(aid); } catch {} }
+        if (!r.needLogin) { try { config.syncAgent(aid); } catch {} }
         log.info(`Sign in ${aid}: profile updated, status ${r.ok ? 'ok' : r.needLogin ? 'sign in required' : 'unverified'}`);
       } catch (e) { log.warn('login watch ' + aid + ': ' + e.message); }
       return;
@@ -291,12 +292,27 @@ function serveStatic(req, res, url) {
 async function handleHub(req, res, url, body) {
   const caller = String(req.headers['x-nk-agent'] || url.searchParams.get('agent') || '').trim();
   const sub = url.pathname.replace('/api/hub/', '');
+  if (caller && !AGENT_IDS.includes(caller)) return fail(res, 400, 'Unknown caller account');
+  const method = req.method;
+  if (['delegate', 'cancel'].includes(sub) ? method !== 'POST' : method !== 'GET') return fail(res, 405, 'Method not allowed');
+  const scopedId = req.headers['x-nk-task'];
+  const scoped = scopedId && S.task(scopedId);
+  if (scopedId && (!scoped || scoped.account !== caller || scoped.status !== 'running')) return fail(res, 403, 'MCP task is no longer active');
+  const inScope = (task) => {
+    if (!scoped) return true;
+    const seen = new Set();
+    for (let cur = task; cur && !seen.has(cur.id); cur = S.task(cur.parentTask)) {
+      if (cur.id === scoped.id) return true;
+      seen.add(cur.id);
+    }
+    return false;
+  };
   if (sub === 'agents') {
     const list = AGENT_IDS.map(a => {
       const ag = S.agent(a);
       const st = quota.status(a);
       return {
-        account: a, status: ag.status, role: ag.role, model: ag.model, project: ag.project,
+        account: a, status: ag.status, role: ag.role, model: ag.model, ...(!scoped || a === caller ? { project: ag.project } : {}),
         used: st.used, limit: st.limit, remaining: st.remaining, pct: st.pct, limited: st.limited,
         resetAt: st.resetAt, queue: S.queuedTasks().filter(t => t.account === a).length
       };
@@ -312,21 +328,26 @@ async function handleHub(req, res, url, body) {
     const prompt = String((body && body.prompt) || '').trim();
     if (!prompt) return fail(res, 400, 'Empty prompt');
     if (prompt.length > 20000) return fail(res, 400, 'Task too long (max. 20 000 characters)');
-    const loginOk = (a) => !authState[a] || !(authState[a].needLogin || authState[a].ok === false);
-    let accounts = Array.isArray(body.accounts) && body.accounts.length
-      ? body.accounts.filter(a => AGENT_IDS.includes(a))
-      : AGENT_IDS.filter(a => a !== caller && loginOk(a));
-    if (!accounts.length) accounts = AGENT_IDS.filter(a => a !== caller);
+    const loginOk = (a) => process.env.NK_FAKE_KILO === '1' || (!authState[a] || !authState[a].needLogin);
+    if (!caller) return fail(res, 400, 'Delegation requires a caller account');
+    if (body.accounts !== undefined && (!Array.isArray(body.accounts) || !body.accounts.length ||
+        body.accounts.some(a => !AGENT_IDS.includes(a) || a === caller))) {
+      return fail(res, 400, 'Choose valid other accounts');
+    }
+    const accounts = [...new Set(body.accounts || AGENT_IDS.filter(a => a !== caller && loginOk(a)))];
     if (!accounts.length) return fail(res, 400, 'No accounts available for delegation');
     if (supervisor.stopRequested()) return fail(res, 400, 'Stopped by flag STOP');
     const created = [];
-    const active = S.agent(caller);
-    let parentTaskId = body.parent || null;
+    let parentTaskId = body.parent || req.headers['x-nk-task'] || null;
     if (!parentTaskId) {
       const af = readJson(path.join(DIRS.active, (caller || '') + '.json'), null);
-      parentTaskId = (af && af.taskId) || (active && active.lastTaskId) || null;
+      parentTaskId = (af && af.taskId) || null;
     }
     const parentTask = parentTaskId ? S.task(parentTaskId) : null;
+    if (parentTaskId && !parentTask) return fail(res, 400, 'Unknown parent task');
+    if (req.headers['x-nk-task'] && (!parentTask || parentTask.account !== caller || parentTask.status !== 'running' || parentTask.id !== req.headers['x-nk-task'])) {
+      return fail(res, 403, 'MCP caller is not the active parent task');
+    }
     const parentProject = parentTask && parentTask.project ? parentTask.project : null;
     // Delegation limits: max task-tree depth and max number of children per parent.
     const settings = S.get().settings || {};
@@ -348,8 +369,14 @@ async function handleHub(req, res, url, body) {
       return fail(res, 400, `Delegation depth exceeded: ${newChildDepth} > ${maxDepth}`);
     }
     const existingChildren = parentTaskId ? S.get().tasks.filter(t => t.parentTask === parentTaskId).length : 0;
-    if (Number.isFinite(maxCount) && existingChildren >= maxCount) {
-      return fail(res, 400, `Delegation count exceeded: ${existingChildren} >= ${maxCount}`);
+    if (Number.isFinite(maxCount) && existingChildren + accounts.length > maxCount) {
+      return fail(res, 400, `Delegation count exceeded: ${existingChildren + accounts.length} > ${maxCount}`);
+    }
+    if (parentProject && body.project && path.resolve(body.project) !== path.resolve(parentProject)) {
+      return fail(res, 400, 'Delegation must use the parent task project');
+    }
+    if (parentTask && parentTask.worktree !== false && body.worktree === false && req.headers['x-nk-task']) {
+      return fail(res, 400, 'Delegated tasks must retain parent worktree isolation');
     }
     for (const a of accounts) {
       const t = S.addTask({
@@ -359,7 +386,7 @@ async function handleHub(req, res, url, body) {
         project: body.project || parentProject || S.agent(a).project,
         worktree: body.worktree !== undefined ? !!body.worktree
           : (parentTask && parentTask.worktree !== undefined ? !!parentTask.worktree : true),
-        status: 'queued', source: 'orchestrator', parentTask: parentTaskId, createdBy: caller
+        status: 'queued', source: 'orchestrator', parentTask: parentTaskId, createdBy: caller, pin:true
       });
       created.push({ id: t.id, account: a, status: t.status });
     }
@@ -371,6 +398,7 @@ async function handleHub(req, res, url, body) {
     const tid = url.searchParams.get('id');
     const t = S.task(tid);
     if (!t) return fail(res, 404, 'Task not found');
+    if (!inScope(t)) return fail(res, 403, 'Task outside this orchestration');
     let details = null;
     if (t.worktreeDir && fs.existsSync(t.worktreeDir)) {
       try { details = await git.details(t); } catch {}
@@ -385,11 +413,13 @@ async function handleHub(req, res, url, body) {
     const timeout = Math.min(300000, Math.max(1000, Number(url.searchParams.get('timeout')) || 120000));
     const t = S.task(tid);
     if (!t) return fail(res, 404, 'Task not found');
+    if (!inScope(t)) return fail(res, 403, 'Task outside this orchestration');
     const until = Date.now() + timeout;
     while (Date.now() < until) {
+      if (res.destroyed) return;
       const cur = S.task(tid);
       if (!cur) return fail(res, 404, 'Task disappeared');
-      if (['done', 'error', 'cancelled'].includes(cur.status)) {
+      if (['done', 'cancelled'].includes(cur.status) || (cur.status === 'error' && !cur.retryAt)) {
         return json(res, 200, { ok: cur.status === 'done', task: publicTask(cur), output: cur.output || '', log: supervisor.tail(tid, 30000) });
       }
       await sleep(1000);
@@ -401,6 +431,7 @@ async function handleHub(req, res, url, body) {
     const tid = (body && body.id) || url.searchParams.get('id');
     const t = S.task(tid);
     if (!t) return fail(res, 404, 'Task not found');
+    if (!inScope(t) || (scoped && t.id === scoped.id)) return fail(res, 403, 'Task outside delegation scope');
     const r = supervisor.cancel(tid, 'cancelled by orchestrator');
     return json(res, 200, { ok: r.ok, task: publicTask(S.task(tid)) });
   }
@@ -476,7 +507,7 @@ async function handleApi(req, res, url, body) {
     return json(res, 200, { ok: r.ok, result: r });
   }
   if (p === '/api/mcp/install' && method === 'POST') {
-    const r = await mcp.install(body.id);
+    const r = await mcp.install(body.id, body.agent || AGENT_IDS[0]);
     return json(res, 200, r);
   }
   if (p === '/api/mcp/custom' && method === 'POST') {
@@ -627,13 +658,16 @@ async function handleApi(req, res, url, body) {
     if (!action && method === 'DELETE') {
       const num = accountNumber(aid);
       const blocking = (S.get().tasks || []).filter(t =>
-        ['queued', 'running'].includes(t.status) && (accountNumber(t.account) || 0) >= num);
+        (['queued', 'running'].includes(t.status) || t.retryAt) && (accountNumber(t.account) || 0) >= num);
       if (blocking.length) return fail(res, 409, 'This account or a later account has active tasks. Stop them first.');
       if (S.agent(aid) && S.agent(aid).status === 'working') return fail(res, 409, 'Account busy');
+      if (Array.from(loginWatch.keys()).some(a => accountNumber(a) >= num)) return fail(res,409,'Finish account sign-in before removing profiles');
       let r;
       try { r = profiles.removeProfile(aid, { state: S.get() }); }
       catch (e) { return fail(res, 400, e.message); }
       for (const nid of r.shifted) { try { config.syncAgent(nid); } catch {} }
+      auth.cache.clear(); authState = {};
+      telegram.invalidateRouting();
       // Never rewrite the real user's PATH shims from the fake-kilo harness.
       if (!(process.env.NK_FAKE_KILO === '1' && !process.env.NK_CLI_TARGET)) {
         try { require('../bin/install-cli').installCli({ quiet: true, count: r.count }); } catch {}
@@ -693,6 +727,14 @@ async function handleApi(req, res, url, body) {
       return json(res, 200, { ok: true, config: r });
     } catch (e) { return fail(res, 400, e.message); }
   }
+  if (p === '/api/telegram/pair/start' && method === 'POST') {
+    try { return json(res,200,{ok:true,...telegramControl.startPairing()}); }
+    catch(e) { return fail(res,400,e.message); }
+  }
+  if (p === '/api/telegram/pair/find' && method === 'POST') {
+    try { return json(res,200,{ok:true,...(await telegramControl.findPairing())}); }
+    catch(e) { return fail(res,400,e.message); }
+  }
   if (p === '/api/telegram/test' && method === 'POST') {
     telegram.testTelegram(body && body.account).then(r => json(res, 200, r)).catch(e => fail(res, 500, e.message));
     return;
@@ -711,6 +753,7 @@ async function handleApi(req, res, url, body) {
     if (!prompt) return fail(res, 400, 'Enter a task');
     if (prompt.length > 20000) return fail(res, 400, 'Task too long (max. 20 000 characters)');
     const mode = body.mode || 'copy';
+    if (mode === 'orchestrator' && AGENT_IDS.length < 2) return fail(res, 400, 'Orchestration requires at least two profiles');
     if (mode === 'orchestrator' && body.orchestrator && !AGENT_IDS.includes(body.orchestrator)) return fail(res, 400, 'Unknown orchestrator');
     const project = body.project ? path.resolve(String(body.project)) : null;
     if (project) ensureDir(project);
@@ -719,8 +762,8 @@ async function handleApi(req, res, url, body) {
       const t = S.addTask({
         title: String(body.title || prompt).slice(0, 80), prompt,
         account: orch, role: 'orchestrator', model: body.model || null, variant: body.variant || null,
-        project: project || S.agent(orch).project, worktree: !!body.worktree,
-        status: 'queued', source: 'ui-orchestrator', createdBy: 'ui'
+        project: project || S.agent(orch).project, worktree: body.worktree !== undefined ? !!body.worktree : true,
+        status: 'queued', source: 'ui-orchestrator', createdBy: 'ui', pin:body.allowReassign !== true
       });
       log.info(`Orchestrator ${orch} received a task ${t.id}`);
       scheduler.tick().catch(() => {});
@@ -734,7 +777,7 @@ async function handleApi(req, res, url, body) {
         title: String(body.title || prompt).slice(0, 80), prompt,
         account: a, role: body.role || 'code', model: body.model || null, variant: body.variant || null,
         project: project || S.agent(a).project, worktree: body.worktree !== undefined ? !!body.worktree : true,
-        status: 'queued', source: 'ui', createdBy: 'ui'
+        status: 'queued', source: 'ui', createdBy: 'ui', pin:body.allowReassign !== true
       });
       created.push(publicTask(t));
     }
@@ -772,12 +815,13 @@ async function handleApi(req, res, url, body) {
       const r = supervisor.cancel(tid, 'cancelled from dashboard');
       return json(res, 200, { ok: r.ok, task: publicTask(S.task(tid)) });
     }
+    if (t.accountRemoved && ['retry','continue-from','retry-step','skip-step','change-model-retry'].includes(action) && method === 'POST') return fail(res,409,'This task belongs to a removed profile. Create a new task using an active profile.');
     if (action === 'retry' && method === 'POST') {
       if (['queued', 'running'].includes(t.status)) return fail(res, 400, 'Task still in progress');
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
-        source: t.source, createdBy: 'ui', retryOf: t.id
+        source: t.source, createdBy: 'ui', retryOf: t.id, pin:t.pin !== false
       });
       scheduler.tick().catch(() => {});
       return json(res, 200, { ok: true, task: publicTask(nt) });
@@ -811,7 +855,7 @@ async function handleApi(req, res, url, body) {
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
-        source: t.source, createdBy: 'ui', retryOf: t.id,
+        source: t.source, createdBy: 'ui', retryOf: t.id, pin:t.pin !== false,
         checkpointStep: t.checkpointStep || 0, checkpointData: t.checkpointData || null
       });
       scheduler.tick().catch(() => {});
@@ -824,7 +868,7 @@ async function handleApi(req, res, url, body) {
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
-        source: t.source, createdBy: 'ui', retryOf: t.id,
+        source: t.source, createdBy: 'ui', retryOf: t.id, pin:t.pin !== false,
         checkpointStep: step, checkpointData: t.checkpointData || null
       });
       scheduler.tick().catch(() => {});
@@ -837,7 +881,7 @@ async function handleApi(req, res, url, body) {
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model: t.model,
         variant: t.variant, project: t.project, worktree: t.worktree, status: 'queued',
-        source: t.source, createdBy: 'ui', retryOf: t.id,
+        source: t.source, createdBy: 'ui', retryOf: t.id, pin:t.pin !== false,
         checkpointStep: step, checkpointData: t.checkpointData || null,
         note: 'step ' + step + ' skipped'
       });
@@ -851,7 +895,7 @@ async function handleApi(req, res, url, body) {
       const nt = S.addTask({
         title: t.title, prompt: t.prompt, account: t.account, role: t.role, model, variant,
         project: t.project, worktree: t.worktree, status: 'queued',
-        source: t.source, createdBy: 'ui', retryOf: t.id,
+        source: t.source, createdBy: 'ui', retryOf: t.id, pin:t.pin !== false,
         checkpointStep: t.checkpointStep || 0, checkpointData: t.checkpointData || null
       });
       scheduler.tick().catch(() => {});
@@ -872,7 +916,22 @@ async function handleApi(req, res, url, body) {
 
   if (p === '/api/settings' && method === 'POST') {
     const s = S.get().settings;
-    for (const k of ['theme', 'taskTimeoutMin', 'autoWorktree', 'uiScale', 'delegateMaxDepth', 'delegateMaxCount']) if (k in (body || {})) s[k] = body[k];
+    const patch = {};
+    const bounds = { taskTimeoutMin:[1,600], uiScale:[.5,2], delegateMaxDepth:[1,5], delegateMaxCount:[1,9] };
+    for (const [k,[min,max]] of Object.entries(bounds)) if (Object.hasOwn(body,k)) {
+      const n = Number(body[k]);
+      if (!Number.isFinite(n) || n < min || n > max || (k !== 'uiScale' && !Number.isInteger(n))) return fail(res,400,'Invalid ' + k);
+      patch[k] = n;
+    }
+    if (Object.hasOwn(body,'autoWorktree')) {
+      if (typeof body.autoWorktree !== 'boolean') return fail(res,400,'Invalid autoWorktree');
+      patch.autoWorktree = body.autoWorktree;
+    }
+    if (Object.hasOwn(body,'theme')) {
+      if (!['light','dark'].includes(body.theme)) return fail(res,400,'Invalid theme');
+      patch.theme = body.theme;
+    }
+    Object.assign(s,patch);
     S.saveNow();
     sendEvent('settings', s);
     return json(res, 200, { ok: true, settings: s });
@@ -959,7 +1018,6 @@ function startBootstrap() {
   auth.checkAll(false).then(r => { authState = r; sendEvent('auth', r); }).catch(() => {});
   quota.startPolling(15000);
   supervisor.restorePendingRetries();
-  scheduler.start();
   setInterval(() => { auth.checkAll(false).then(r => { authState = r; sendEvent('auth', r); }).catch(() => {}); }, 5 * 60 * 1000).unref();
 
 
@@ -987,6 +1045,7 @@ async function shutdown(reason) {
   log.info('Stopping Kilohub: ' + reason);
   // 1) stop accepting new tasks, then cancel running ones (child trees).
   scheduler.stop();
+  telegramControl.stop();
   supervisor.killAll();
   for (const t of loginWatch.values()) clearInterval(t);
   loginWatch.clear();
@@ -1029,12 +1088,30 @@ function cleanupOrphans() {
       if (!alive) { try { fs.rmSync(SERVER_FILE, { force: true }); } catch {} }
     }
     const dir = path.join(DIRS.data, 'active');
-    for (const f of fs.readdirSync(dir)) {
-      const info = readJson(path.join(dir, f), null);
-      if (info && info.taskId && info.pid) {
-        try { supervisor.killTree(Number(info.pid)); } catch {}
+    const proc = require('./proc');
+    for (const account of AGENT_IDS) {
+      const file=path.join(dir,account+'.json');
+      const info=readJson(file,null), pid=Number(info && info.pid);
+      if (!info || !proc.pidAlive(pid)) {
+        S.updateAgent(account,{orphanPid:null},true);
+        fs.rmSync(file,{force:true});
+        continue;
+      }
+      const identity=proc.processIdentity(pid);
+      if (info.identity && identity===info.identity) {
+        supervisor.killTree(pid);
+        S.updateAgent(account,{orphanPid:null},true);
+        fs.rmSync(file,{force:true});
+      } else if (info.identity && identity && identity!==info.identity) {
+        // PID re-used by an unrelated process. Never kill it.
+        S.updateAgent(account,{orphanPid:null},true);
+        fs.rmSync(file,{force:true});
+      } else {
+        S.updateAgent(account,{orphanPid:pid,status:'error',lastError:'Unverified previous process; inspect PID before restarting'},true);
+        log.warn('Unverified previous process on '+account+' (pid '+pid+'); account paused to avoid concurrent work');
       }
     }
+    S.saveNow();
   } catch { /* best effort */ }
 }
 
@@ -1068,18 +1145,22 @@ async function main() {
   const desired = Number(process.env.NK_PORT) || Number((S.get().settings || {}).port) || 4577;
   const { port } = await listen(desired, 0);
   writeJson(SERVER_FILE, { port, pid: process.pid, url: 'http://127.0.0.1:' + port, startedAt: STARTED, version: VERSION });
-  // Write the bound port into MCP configuration, including port fallback.
+  // Write the actual port before dispatching queued tasks. Model discovery can finish later.
+  config.syncAll({});
+  scheduler.start();
+  telegramControl.start();
   models.get(false).then(cat => {
     let changed = false;
     for (const a of AGENT_IDS) {
       const ag = S.agent(a);
       if (!ag.model) {
-        const p = models.resolvePreset(cat.models, 'code');
+        const p = models.resolvePreset(cat.models, 'free');
         if (p.available) { ag.model = p.model; ag.variant = p.variant; changed = true; }
       }
     }
     if (changed) S.saveNow();
     config.syncAll({ models: cat });
+    sendEvent('models',cat);
   }).catch(e => log.warn('bootstrap models: ' + e.message));
   const url = 'http://127.0.0.1:' + port;
   log.info(`Kilohub v${VERSION} listening on ${url}`);

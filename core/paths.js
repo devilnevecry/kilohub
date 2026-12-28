@@ -141,7 +141,8 @@ function findKiloBin() {
     return kiloCache;
   }
   try {
-    const root = execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'],
+    const inv=require('./proc').npmInvocation('npm',['root','-g']);
+    const root = execFileSync(inv.file, inv.args,
       { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim().split(/\r?\n/).pop();
     if (root) candidates.push(path.join(root, '@kilocode', 'cli', 'bin', 'kilo'));
   } catch { /* npm may be unavailable */ }
@@ -176,7 +177,7 @@ function detectKiloVersion(script) {
     if (pkg.name === '@kilocode/cli' && typeof pkg.version === 'string') return pkg.version;
   } catch { /* standalone entry point, use the CLI below */ }
   try {
-    const out = execFileSync(process.execPath, [script, '--version'], { encoding: 'utf8', timeout: 20000 });
+    const out = execFileSync(process.execPath, [script, '--version'], { encoding: 'utf8', timeout: 20000, env:{...process.env,KILO_TELEMETRY_LEVEL:'off'} });
     return (out.match(/\d+\.\d+\.\d+/) || [''])[0];
   } catch { return ''; }
 }
@@ -233,6 +234,8 @@ function agentEnv(id, opts) {
     GIT_CEILING_DIRECTORIES: [DIRS.projects, DIRS.worktrees, process.env.GIT_CEILING_DIRECTORIES]
       .filter(Boolean).join(path.delimiter),
     KILO_PROFILE: id,
+    KILO_TELEMETRY_LEVEL: process.env.KILO_TELEMETRY_LEVEL || 'off',
+    NK_PROJECT: path.resolve((opts && opts.project) || process.cwd()),
     XDG_CONFIG_HOME: p.config,
     XDG_DATA_HOME: p.data,
     XDG_STATE_HOME: p.state,
@@ -244,6 +247,10 @@ function agentEnv(id, opts) {
     GIT_COMMITTER_EMAIL: git.email
   };
   if (opts && opts.noColor) { env.NO_COLOR = '1'; env.FORCE_COLOR = '0'; }
+  // Notification credentials and provider-store master key belong to the panel, not to agent processes.
+  for (const key of Object.keys(env)) {
+    if (/^(TG_|TELEGRAM_)/i.test(key) || key === 'NK_MASTER_KEY_FILE' || key === 'KILO_HUB_HOME') delete env[key];
+  }
   delete env.NK_FAKE_KILO;
   if (process.env.NK_FAKE_KILO === '1') env.NK_FAKE_KILO = '1';
   return env;

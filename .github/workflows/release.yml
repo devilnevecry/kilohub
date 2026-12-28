@@ -1,4 +1,4 @@
-﻿name: Release
+name: Release
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       - name: npm ci
         run: npm ci
       - name: Profile CLI lifecycle
-        run: node --test tests/profile-cli.test.js
+        run: node --test tests/profile-cli.test.js tests/reliability.test.js
       - name: npm test
         run: npm test
         env:

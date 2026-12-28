@@ -340,7 +340,7 @@ async function main() {
   const stLim = await api('GET', '/api/state');
   check('account1 marked limited', stLim.data.agents.find(a => a.id === 'account1').quota.limited === true);
   setControl('ok');
-  const moved = await api('POST', '/api/tasks', { prompt: 'after limit', accounts: ['account1'], worktree: false });
+  const moved = await api('POST', '/api/tasks', { prompt: 'after limit', accounts: ['account1'], worktree: false, allowReassign:true });
   const movedDone = await waitFor(async () => {
     const r = await api('GET', '/api/tasks/' + moved.data.tasks[0].id);
     if (r.data.task.status === 'done') return r.data;
@@ -779,7 +779,7 @@ async function main() {
   // Imported .env via KILO_HUB_HOME (cross-platform path, no hard-coded C:\).
   const fakeHub = path.join(HOME, 'fake-kilo-hub');
   fs.mkdirSync(fakeHub, { recursive: true });
-  fs.writeFileSync(path.join(fakeHub, '.env'), '\uFEFF# comment\naccount1="bot-one-token-aaaaaaaaaaaaaaaa"\naccount5="bot-five-token-eeeeeeeeeeeeeeee"\nTG_CHAT_ID=-1001111111111\nTG_ADMIN_ID=12345\nPASTE_account2=placeholder\n', 'utf8');
+  fs.writeFileSync(path.join(fakeHub, '.env'), '\uFEFF# comment\naccount1="123456:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"\naccount5="123456:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"\nTG_CHAT_ID=-1001111111111\nTG_ADMIN_ID=12345\nPASTE_account2=placeholder\n', 'utf8');
   process.env.KILO_HUB_HOME = fakeHub;
   delete require.cache[require.resolve('../core/paths.js')];
   delete require.cache[require.resolve('../core/telegram.js')];
@@ -789,8 +789,10 @@ async function main() {
   check('import: account5 also imported', Object.keys(telegram2.getConfig().botTokens).includes('account5'));
   const imp2 = telegram2.importFromKiloHub();
   check('repeated import is idempotent', imp2.ok === true, JSON.stringify(imp2));
+  telegram2.updateConfig({enabled:false,commandsEnabled:false});
   delete process.env.KILO_HUB_HOME;
-  delete process.env.TG_API_BASE;
+  // Keep the loopback-only test transport for the lifetime of this process.
+  process.env.TG_API_BASE = 'http://127.0.0.1:9';
 
   await new Promise(r => tgMock.close(r));
   await stopServer();
@@ -1286,7 +1288,9 @@ async function main() {
   const orphan = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
   fs.mkdirSync(path.dirname(runner.pidFile('account5')), { recursive: true });
   fs.writeFileSync(runner.pidFile('account5'), String(orphan.pid));
-  check('run: stop by pid-file from another process', runner.stop('account5') === true);
+  check('run: refuses unverified stale pid-file',runner.stop('account5')===false);
+  fs.writeFileSync(runner.stateFile('account5'),JSON.stringify({agent:'account5',pid:orphan.pid,identity:require('../core/proc').processIdentity(orphan.pid),state:'running'}));
+  check('run: stop by verified pid-file from another process', runner.stop('account5') === true);
   await new Promise(resolve => {
     if (orphan.exitCode !== null || orphan.signalCode !== null) return resolve();
     const t = setTimeout(() => { try { orphan.kill(); } catch {} resolve(); }, 3000);

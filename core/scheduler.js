@@ -1,5 +1,7 @@
 'use strict';
 const { AGENT_IDS } = require('./paths');
+const path = require('path');
+const fs = require('fs');
 const S = require('./state');
 const quota = require('./quota');
 const git = require('./git');
@@ -30,7 +32,7 @@ function bestAgent(exclude) {
   for (const a of AGENT_IDS) {
     if (exclude && exclude.includes(a)) continue;
     const ag = S.agent(a);
-    if (!ag || ag.status === 'working') continue;
+    if (!ag || ag.status === 'working' || ag.orphanPid) continue;
     const st = quota.status(a);
     if (st.limited) continue;
     const score = st.remaining;
@@ -38,13 +40,13 @@ function bestAgent(exclude) {
       if (!bestBad || score > bestBad.score) bestBad = { agent: a, score };
     } else if (!best || score > best.score) best = { agent: a, score };
   }
-  const pick = best || bestBad;
+  const pick = best || (process.env.NK_FAKE_KILO === '1' ? bestBad : null);
   return pick ? pick.agent : null;
 }
 
 function moveQueueFromLimited() {
   for (const task of S.queuedTasks()) {
-    if (task.pin) continue;
+    if (task.pin !== false) continue;
     const st = quota.status(task.account);
     if (!st.limited) continue;
     const target = bestAgent([task.account]);
@@ -82,7 +84,22 @@ async function prepareWorktree(task) {
 // behaviour (no fresh status to block on).
 function isNoLongerQueued(taskId) {
   const cur = S.task(taskId);
-  return !!cur && cur.status !== 'queued';
+  return !cur || cur.status !== 'queued';
+}
+
+function normalizedProject(dir) {
+  try { dir = fs.realpathSync(dir); } catch { dir = path.resolve(dir || '.'); }
+  return process.platform === 'win32' ? dir.toLowerCase() : dir;
+}
+
+function directConflict(task, prep) {
+  if (prep.worktree) return false;
+  const target = normalizedProject(task.project);
+  return S.get().tasks.some(t => {
+    if (t.id === task.id || t.status !== 'running' || t.worktreeDir) return false;
+    const other = normalizedProject(t.project);
+    return other === target || other.startsWith(target + path.sep) || target.startsWith(other + path.sep);
+  });
 }
 
 async function dispatch(task) {
@@ -115,8 +132,9 @@ async function dispatch(task) {
     return;
   }
   if (prep.note) S.updateTask(task.id, { note: prep.note, worktree: prep.worktree });
-  S.dequeue(task.id);
-  S.updateTask(task.id, { status: 'queued' }, true);
+  // Keep shared, non-worktree folders single-writer. Don't dequeue until
+  // the process has actually started, so a crash cannot lose queued work.
+  if (directConflict(task, prep)) return;
   // Jitter 0-10s when several tasks start on the same model, so a shared
   // free-model upstream quota is not hit by a simultaneous burst.
   const isFree = String(task.model || '').includes(':free');
@@ -127,14 +145,17 @@ async function dispatch(task) {
     if (jitter) await new Promise(r => setTimeout(r, jitter));
   }
   // Cancelled during the jitter sleep: do not spawn. The task was already
-  // dequeued above and cancel() dequeues again harmlessly; its terminal
+  // retained in the queue until spawn; cancel() dequeues it and its terminal
   // status stays untouched and the agent was never marked working.
   if (isNoLongerQueued(task.id)) {
     S.dequeue(task.id);
     log.info(`New task ${task.id}: cancelled while waiting to start`);
     return;
   }
+  task = S.task(task.id);
+  if (!task || S.agent(task.account)?.status === 'working') return;
   const r = supervisor.start(task);
+  if (r.ok) S.dequeue(task.id);
   if (!r.ok) {
     if (r.cancelled || r.terminal) {
       // start() refused a terminal/cancelled task (incl. STOP): preserve
@@ -154,16 +175,15 @@ async function tick() {
     moveQueueFromLimited();
     for (const aid of AGENT_IDS) {
       const a = S.agent(aid);
-      if (!a || a.status === 'working') continue;
+      if (!a || a.status === 'working' || a.orphanPid) continue;
       if (quota.status(aid).limited) continue;
       let task = S.queuedTasks().find(t => t.account === aid);
       if (!task) {
         const autoTask = S.queuedTasks().find(t => t.account === 'auto');
         if (autoTask) {
           const target = bestAgent([]);
-          if (target) {
-            S.updateTask(autoTask.id, { account: target });
-            task = autoTask;
+          if (target === aid) {
+            task = S.updateTask(autoTask.id, { account: target });
           }
         }
       }
