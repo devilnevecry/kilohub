@@ -1,11 +1,8 @@
-## Что изменено
+## What changed and why?
 
-## Зачем
+## How was it tested?
 
-## Проверка
-
-- [ ] `npm test` зелёный
-- [ ] `npm run test:ui` зелёный (если тронут UI)
-- [ ] `npm run lint` зелёный
-- [ ] `CHANGELOG.md` обновлён
-- [ ] В диффе нет `profiles/`, `data/`, `.env` и секретов
+- [ ] Lint and integration tests pass
+- [ ] Browser checks pass for dashboard changes
+- [ ] Documentation reflects behavior changes
+- [ ] No profile data, credentials or local runtime files are included

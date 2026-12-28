@@ -45,7 +45,7 @@ function parseArgs(argv) {
     else if (a === '-n' || a === '--accounts') { flags.accounts = argv[++i]; }
     else if (a.startsWith('--accounts=')) flags.accounts = a.slice('--accounts='.length);
     else if (/^\d+$/.test(a) && flags.accounts == null) flags.accounts = a;
-    else throw new Error('Неизвестный параметр: ' + a);
+    else throw new Error('Unknown option: ' + a);
   }
   return flags;
 }
@@ -54,18 +54,18 @@ function help() {
   console.log([
     'Kilohub installer',
     '',
-    '  node bin/install.js                 спросить всё интерактивно',
-    '  node bin/install.js -n 3            создать 3 аккаунта',
-    '  node bin/install.js -n 3 -y         без вопросов (Kilo ставится автоматически, если нет)',
+    '  node bin/install.js                 interactive setup',
+    '  node bin/install.js -n 3            create 3 account',
+    '  node bin/install.js -n 3 -y         without prompts (Kilo automatically installed if missing)',
     '',
-    'Параметры:',
-    '  -n, --accounts N   сколько аккаунтов (1..' + MAX_ACCOUNTS + ')',
-    '  -y, --yes          не задавать вопросов',
-    '  --skip-kilo        не проверять Kilo CLI',
-    '  --install-kilo     установить Kilo CLI через npm, если не найден',
-    '  --no-cli           не устанавливать команды kilo/kiloN в PATH',
-    '  --dry-run          показать план, ничего не создавать',
-    '  -h, --help         эта справка'
+    'Run options:',
+    '  -n, --accounts N   number of accounts (1..' + MAX_ACCOUNTS + ')',
+    '  -y, --yes          noninteractive',
+    '  --skip-kilo        skip check for Kilo CLI',
+    '  --install-kilo     install Kilo CLI via npm, if missing',
+    '  --no-cli           skip command installation kilo/kiloN in PATH',
+    '  --dry-run          preview without changes',
+    '  -h, --help         show shortcuts'
   ].join('\n'));
 }
 
@@ -129,16 +129,16 @@ async function main() {
   const flags = parseArgs(process.argv.slice(2));
   if (flags.help) return help();
   if (!flags.dryRun && fs.existsSync(path.join(DATA, 'server.lock'))) {
-    throw new Error('Сначала остановите пульт командой nk stop и дождитесь завершения.');
+    throw new Error('Stop Kilohub first with nk stop and wait until it exits.');
   }
 
-  console.log('\n' + C.b + 'Kilohub — установка' + C.x);
-  console.log('  папка: ' + HOME + '\n');
+  console.log('\n' + C.b + 'Kilohub — installation' + C.x);
+  console.log('  folder: ' + HOME + '\n');
 
   // 1. Node.js
   if (!nodeVersionOk()) {
-    bad('Нужен Node.js 22 или новее (сейчас ' + process.versions.node + ').');
-    console.log('  Скачай LTS: https://nodejs.org/');
+    bad('Requires Node.js 22 or newer (current ' + process.versions.node + ').');
+    console.log('  Download LTS: https://nodejs.org/');
     process.exitCode = 1;
     return;
   }
@@ -147,17 +147,17 @@ async function main() {
   // 2. Kilo CLI
   let kilo = { bin: null, error: null };
   if (flags.skipKilo) {
-    warn('проверка Kilo CLI пропущена (--skip-kilo)');
+    warn('check Kilo CLI skipped (--skip-kilo)');
   } else {
     kilo = findKilo();
     if (kilo.bin) {
       ok('Kilo CLI ' + (kilo.bin.version || '') + ' — ' + kilo.bin.script);
     } else {
-      warn('Kilo CLI не найден.');
-      console.log('  ' + C.d + 'Он нужен, чтобы аккаунты могли выполнять задачи.' + C.x);
+      warn('Kilo CLI not found.');
+      console.log('  ' + C.d + 'Required to run tasks.' + C.x);
       let install = flags.installKilo;
       if (!install && !flags.yes) {
-        const a = await ask('  Установить Kilo CLI сейчас через npm? [Y/n]: ', 'y');
+        const a = await ask('  Install Kilo CLI now via npm? [Y/n]: ', 'y');
         install = !/^n/i.test(a);
       } else if (!install && flags.yes) {
         install = true;
@@ -165,13 +165,13 @@ async function main() {
       if (install) {
         if (installKiloCli()) kilo = findKilo();
         if (!kilo.bin) {
-          bad('Kilo CLI всё ещё не найден. Установи вручную: npm i -g @kilocode/cli');
+          bad('Kilo CLI still missing. Install manually: npm i -g @kilocode/cli');
           if (kilo.error) console.log('  ' + C.d + kilo.error + C.x);
         } else {
           ok('Kilo CLI ' + (kilo.bin.version || '') + ' — ' + kilo.bin.script);
         }
       } else {
-        warn('Продолжаю без Kilo CLI — установи позже: npm i -g @kilocode/cli');
+        warn('Continuing without Kilo CLI — install later: npm i -g @kilocode/cli');
         if (kilo.error) console.log('  ' + C.d + kilo.error + C.x);
       }
     }
@@ -182,26 +182,26 @@ async function main() {
   let count = null;
   if (flags.accounts != null) {
     count = validCount(flags.accounts);
-    if (!count) throw new Error('--accounts должно быть числом ' + MIN_ACCOUNTS + '..' + MAX_ACCOUNTS);
+    if (!count) throw new Error('--accounts must be a number ' + MIN_ACCOUNTS + '..' + MAX_ACCOUNTS);
   } else if (flags.yes || !process.stdin.isTTY) {
     count = saved;
   } else {
     for (;;) {
-      const answer = await ask('\nСколько аккаунтов создать? [' + MIN_ACCOUNTS + '..' + MAX_ACCOUNTS + '] (' + saved + '): ', String(saved));
+      const answer = await ask('\nHow many accounts? [' + MIN_ACCOUNTS + '..' + MAX_ACCOUNTS + '] (' + saved + '): ', String(saved));
       count = validCount(answer);
       if (count) break;
-      warn('Введи число от ' + MIN_ACCOUNTS + ' до ' + MAX_ACCOUNTS + '.');
+      warn('Enter a number from ' + MIN_ACCOUNTS + ' to ' + MAX_ACCOUNTS + '.');
     }
   }
-  ok('аккаунтов: ' + count + ' (account1..account' + count + ')');
+  ok('accounts: ' + count + ' (account1..account' + count + ')');
 
   if (flags.dryRun) {
-    console.log('\n' + C.b + 'План (--dry-run):' + C.x);
+    console.log('\n' + C.b + 'Plan (--dry-run):' + C.x);
     for (let i = 1; i <= count; i++) console.log('  profiles/account' + i + ', projects/account' + i);
     console.log('  data/accounts.json: count=' + count);
-    console.log('  конфиги Kilo, AGENTS.md, git-идентичность');
-    if (!flags.noCli) console.log('  команды: nk, kilo, ' + Array.from({ length: count }, (_, i) => 'kilo' + (i + 1)).join(', '));
-    if (flags.skipKilo || kilo.bin) console.log('\nВсё готово для установки.');
+    console.log('  Kilo configuration, AGENTS.md and Git identity');
+    if (!flags.noCli) console.log('  commands: nk, kilo, ' + Array.from({ length: count }, (_, i) => 'kilo' + (i + 1)).join(', '));
+    if (flags.skipKilo || kilo.bin) console.log('\nReady to install.');
     return;
   }
 
@@ -221,7 +221,7 @@ async function main() {
   const config = require('../core/config');
   const kiloDb = require('../core/kilo-db');
 
-  console.log('\n' + C.b + 'Создаю профили' + C.x);
+  console.log('\n' + C.b + 'Creating profiles' + C.x);
   paths.ensureDirs();
   for (const id of paths.AGENT_IDS) {
     paths.ensureProfile(id);
@@ -233,10 +233,10 @@ async function main() {
   S.load();
   S.saveNow();
 
-  console.log('\n' + C.b + 'Настраиваю пути и конфиги' + C.x);
+  console.log('\n' + C.b + 'Configuring paths and profiles' + C.x);
   const repaired = kiloDb.repairProfiles(paths.AGENT_IDS, { busyTimeout: 500 });
   for (const id of paths.AGENT_IDS) {
-    if (repaired[id] && repaired[id].changed) ok(id + ': пути kilo.db обновлены');
+    if (repaired[id] && repaired[id].changed) ok(id + ': kilo.db paths updated');
     if (repaired[id] && repaired[id].error) warn(id + ': ' + repaired[id].error);
   }
   const synced = config.syncAll();
@@ -244,31 +244,31 @@ async function main() {
   if (failed.length) {
     for (const f of failed) warn(f.agent + ': ' + f.error);
   } else {
-    ok('kilo.json и AGENTS.md для ' + paths.AGENT_IDS.length + ' профилей');
+    ok('kilo.json and AGENTS.md for ' + paths.AGENT_IDS.length + ' profiles');
   }
 
   if (!flags.noCli) {
-    console.log('\n' + C.b + 'Устанавливаю команды' + C.x);
+    console.log('\n' + C.b + 'Installing commands' + C.x);
     try {
       const r = require('./install-cli').installCli();
-      if (r.pathState.startsWith('manual')) warn('PATH не изменён автоматически: ' + r.target);
+      if (r.pathState.startsWith('manual')) warn('PATH not changed automatically: ' + r.target);
     } catch (e) {
-      warn('ярлыки не установлены: ' + e.message);
+      warn('shortcuts not installed: ' + e.message);
     }
   }
 
-  console.log('\n' + C.g + 'Готово.' + C.x);
-  console.log('  Пульт:      node bin/launch.js  (или npm run launch)');
-  if (!flags.noCli) console.log('  Профили:    nk profile list · nk profile add · nk profile login 1');
-  console.log('              ' + (WIN ? 'Правь запуск: platform\\windows\\start.bat' : './platform/' + (process.platform === 'darwin' ? 'macos' : 'linux') + '/start.sh'));
-  console.log('  Kilo:       kilo      — выбор аккаунта');
-  console.log('              kilo1..' + 'kilo' + count + ' — сразу нужный аккаунт');
-  console.log('  Вход:       открой пульт и нажми «Войти» у аккаунта');
-  console.log('              (или: kilo1 auth login)');
-  console.log('  Повторный запуск установщика безопасен: данные и сессии сохраняются.\n');
+  console.log('\n' + C.g + 'Done.' + C.x);
+  console.log('  Dashboard:      node bin/launch.js  (or npm run launch)');
+  if (!flags.noCli) console.log('  Profiles:    nk profile list · nk profile add · nk profile login 1');
+  console.log('              ' + (WIN ? 'Launch: platform\\windows\\start.bat' : './platform/' + (process.platform === 'darwin' ? 'macos' : 'linux') + '/start.sh'));
+  if (!flags.noCli) console.log('  Kilo:       kilo      — choose an account');
+  if (!flags.noCli) console.log('              kilo1..' + 'kilo' + count + ' — specific account');
+  console.log('  Sign in: open the dashboard and click Sign in on an account');
+  console.log('              (or run node bin/nk.js profile login 1)');
+  console.log('  You can run setup again without losing data or sessions.\n');
 }
 
 main().catch(e => {
-  console.error('\n' + C.r + 'Установка прервана:' + C.x + ' ' + e.message);
+  console.error('\n' + C.r + 'Setup interrupted:' + C.x + ' ' + e.message);
   process.exitCode = 1;
 });

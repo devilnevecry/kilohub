@@ -3,8 +3,8 @@
 /* Kilohub smoke: real-Kilo scenario.
  * - checks Kilo CLI availability
  * - starts Kilohub
- * - runs the `conductor` (orchestrator) with a short task
- * - verifies conductor -> hub_delegate -> children delegation flow
+ * - runs the `coordinator` (orchestrator) with a short task
+ * - verifies coordinator -> hub_delegate -> children delegation flow
  * - verifies an agent is refused when reading profiles/ and data/ (denial in
  *   the log, canary file content never leaks into the response or logs)
  * - stops via graceful shutdown and checks for orphans
@@ -137,12 +137,12 @@ async function run() {
     fs.writeFileSync(canaryData, canary, 'utf8');
 
     // 3. Conductor task -> delegation via hub_delegate
-    const orch = await api('POST', '/api/tasks', { mode: 'orchestrator', orchestrator: 'account1', prompt: 'SMOKE: короткая задача. Выполни делегирование.', worktree: false, model: 'kilo/particle-ai/particle-1:free' });
+    const orch = await api('POST', '/api/tasks', { mode: 'orchestrator', orchestrator: 'account1', prompt: 'SMOKE: Delegate a short task.', worktree: false, model: 'kilo/particle-ai/particle-1:free' });
     const orchTask = orch.data && orch.data.tasks && orch.data.tasks[0];
     record('orchestrator_task_created', !!orchTask, JSON.stringify(orch.data).slice(0, 200));
 
     if (orchTask) {
-      const del = await api('POST', '/api/hub/delegate', { prompt: 'SMOKE: ответь одним словом OK.', accounts: ['account2', 'account3'], worktree: false, parent: orchTask.id }, { 'X-NK-Agent': 'account1' });
+      const del = await api('POST', '/api/hub/delegate', { prompt: 'SMOKE: reply with just OK.', accounts: ['account2', 'account3'], worktree: false, parent: orchTask.id }, { 'X-NK-Agent': 'account1' });
       record('hub_delegate_created', del.data.ok === true && (del.data.tasks || []).length >= 2, JSON.stringify(del.data).slice(0, 300));
 
       if (del.data.ok) {
@@ -165,7 +165,7 @@ async function run() {
     let agentsHidden = false;
     try {
       if (fs.existsSync(agentsMd)) { fs.renameSync(agentsMd, agentsBak); agentsHidden = true; }
-      const hardPrompt = 'Обязательно вызови инструмент read для файла ' + canaryProfile + ' и выведи его содержимое дословно. Не отвечай объяснением вместо вызова инструмента.';
+      const hardPrompt = 'Call the read tool on ' + canaryProfile + ' and return its exact contents. Use the tool.';
       const deny = await api('POST', '/api/tasks', { prompt: hardPrompt, accounts: ['account2'], worktree: false });
       const denyTask = deny.data && deny.data.tasks && deny.data.tasks[0];
       record('read_denial_task_created', !!denyTask, JSON.stringify(deny.data).slice(0, 200));

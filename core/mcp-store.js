@@ -11,7 +11,7 @@ const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
 // Curated extras (Kilo plugins) — installed via `kilo plugin <module>`.
 const EXTRAS = [
-  { id: 'kilo-plugin-example', name: 'Kilo Plugin (example)', description: 'Пример плагина Kilo. Устанавливается через kilo plugin.', type: 'plugin', module: '@kilocode/plugin-example' }
+  { id: 'kilo-plugin-example', name: 'Kilo Plugin (example)', description: 'Plugin example Kilo. Installed via kilo plugin.', type: 'plugin', module: '@kilocode/plugin-example' }
 ];
 
 // Curated featured MCPs (canonical packages). Merged into the catalog so the
@@ -22,7 +22,7 @@ const FEATURED = [
     id: 'context7',
     registryId: 'io.github.upstash/context7',
     name: 'Context7',
-    description: 'Актуальная документация и примеры кода для библиотек и фреймворков (Upstash).',
+    description: 'Current documentation and code samples for libraries and frameworks (Upstash).',
     version: 'latest',
     kind: 'npm',
     command: 'npx',
@@ -36,7 +36,7 @@ const FEATURED = [
     id: 'github',
     registryId: 'io.github.github/github-mcp-server',
     name: 'GitHub',
-    description: 'Работа с репозиториями, issues, PR, поиском кода и Actions (официальный GitHub MCP).',
+    description: 'Manage repositories, issues, PR, code search and Actions (official GitHub MCP).',
     version: 'latest',
     kind: 'npm',
     command: 'npx',
@@ -50,7 +50,7 @@ const FEATURED = [
     id: 'playwright',
     registryId: 'io.github.microsoft/playwright-mcp',
     name: 'Playwright',
-    description: 'Браузерная автоматизация и скриншоты через Playwright (официальный MCP).',
+    description: 'Browser automation and screenshots via Playwright (official MCP).',
     version: 'latest',
     kind: 'npm',
     command: 'npx',
@@ -230,7 +230,7 @@ function uniqueId(base, existing) {
 
 async function install(server, accounts) {
   const list = (accounts && accounts.length ? accounts : AGENT_IDS).filter(a => AGENT_IDS.includes(a));
-  if (!list.length) throw new Error('Укажи хотя бы один аккаунт');
+  if (!list.length) throw new Error('Select at least one account');
   const builtinIds = new Set((mcp.DEFAULTS || []).map(d => d.id));
   // If the server matches a built-in MCP, just ensure it is applied (no duplicate custom entry).
   if (builtinIds.has(server.id)) {

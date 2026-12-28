@@ -33,7 +33,7 @@ function assertInsideProfile(id) {
   const dir = path.resolve(profileDir(id));
   const root = path.resolve(DIRS.profiles);
   if (!isAccountId(id) || !dir.startsWith(root + path.sep) || path.basename(dir) !== id) {
-    throw new Error('Некорректный профиль: ' + id);
+    throw new Error('Invalid profile: ' + id);
   }
   return dir;
 }
@@ -135,9 +135,9 @@ function remapStateObject(st, delNum, count) {
 function removeProfile(id, opts) {
   const options = opts || {};
   const delNum = accountNumber(id);
-  if (!delNum || !AGENT_IDS.includes(id)) throw new Error('Неизвестный аккаунт: ' + id);
+  if (!delNum || !AGENT_IDS.includes(id)) throw new Error('Unknown account: ' + id);
   const count = AGENT_IDS.length;
-  if (count <= 1) throw new Error('Нельзя удалить последний профиль');
+  if (count <= 1) throw new Error('Cannot delete the last profile');
 
   const dir = assertInsideProfile(id);
   // A non-empty project folder blocks renumbering on Windows and POSIX.

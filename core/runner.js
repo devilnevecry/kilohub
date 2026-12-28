@@ -30,7 +30,7 @@ function portFor(agent) {
 
 function parseAccounts(spec) {
   const parts = String(spec || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!parts.length) throw new Error('Использование: nk run --accounts <all|N|1,3,5|account1,account2>');
+  if (!parts.length) throw new Error('Usage: nk run --accounts <all|N|1,3,5|account1,account2>');
   if (parts.length === 1 && parts[0].toLowerCase() === 'all') return AGENT_IDS.slice();
   const agents = [];
   const max = AGENT_IDS.length;
@@ -39,10 +39,10 @@ function parseAccounts(spec) {
     const named = lower.match(/^account(\d+)$/);
     const numbered = /^\d+$/.test(p);
     if (!named && !numbered) {
-      throw new Error('Неверный аккаунт: "' + p + '" — ожидается account1..account' + max + ' или 1..' + max + ' (список через запятую)');
+      throw new Error('Invalid account: "' + p + '" — expected account1..account' + max + ' or 1..' + max + ' (comma-separated list)');
     }
     const id = 'account' + (named ? named[1] : p);
-    if (AGENT_IDS.indexOf(id) === -1) throw new Error('Аккаунт "' + p + '" вне диапазона 1..' + max + ' — доступны: account1 … account' + max);
+    if (AGENT_IDS.indexOf(id) === -1) throw new Error('Account "' + p + '" out of range 1..' + max + ' — available: account1 … account' + max);
     if (agents.indexOf(id) === -1) agents.push(id);
   }
   return agents;
@@ -77,7 +77,7 @@ function attachLog(agent, child) {
     for (const l of lines) appendLogLine(agent, l);
     if (buf.length > LINE_BUF_MAX) {
       if (!truncated[stream]) {
-        appendLogLine(agent, `${stream} обрезан: строка без перевода строки превышает 1 МБ`);
+        appendLogLine(agent, `${stream} truncated: single line exceeds 1 MB`);
         truncated[stream] = true;
       }
       buf = buf.slice(-LINE_BUF_TAIL);

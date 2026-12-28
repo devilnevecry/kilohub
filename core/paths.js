@@ -119,7 +119,7 @@ let kiloCache = null;
 function findKiloBin() {
   if (process.env.NK_FAKE_KILO === '1') {
     const script = path.join(DIRS.tests, 'fake-kilo.js');
-    if (!fs.existsSync(script)) throw new Error('Fake Kilo не найден: ' + script);
+    if (!fs.existsSync(script)) throw new Error('Fake Kilo not found: ' + script);
     return { node: process.execPath, script, fake: true, version: 'fake' };
   }
   if (kiloCache && fs.existsSync(kiloCache.script)) return kiloCache;
@@ -134,6 +134,11 @@ function findKiloBin() {
     candidates.push(path.join(home, '.npm-global', 'lib', 'node_modules', '@kilocode', 'cli', 'bin', 'kilo'));
     candidates.push('/usr/lib/node_modules/@kilocode/cli/bin/kilo');
     candidates.push('/usr/local/lib/node_modules/@kilocode/cli/bin/kilo');
+  }
+  const script = candidates.find(c => c && fs.statSync(c, { throwIfNoEntry: false })?.isFile());
+  if (script) {
+    kiloCache = { node: process.execPath, script, fake: false, version: detectKiloVersion(script) };
+    return kiloCache;
   }
   try {
     const root = execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'],
@@ -157,12 +162,19 @@ function findKiloBin() {
     }
   }
   throw new Error(
-    'Kilo CLI не найден. Установи его (npm i -g @kilocode/cli) или задай KILO_CLI_BIN=' +
+    'Kilo CLI not found. Install it (npm i -g @kilocode/cli) or set KILO_CLI_BIN=' +
     path.join('<path>', 'to', '@kilocode', 'cli', 'bin', 'kilo')
   );
 }
 
 function detectKiloVersion(script) {
+  // npm installs ship the version next to bin/kilo. Avoid booting the CLI
+  // synchronously on the first dashboard request just to print a version.
+  try {
+    const manifest = path.resolve(path.dirname(fs.realpathSync(script)), '..', 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    if (pkg.name === '@kilocode/cli' && typeof pkg.version === 'string') return pkg.version;
+  } catch { /* standalone entry point, use the CLI below */ }
   try {
     const out = execFileSync(process.execPath, [script, '--version'], { encoding: 'utf8', timeout: 20000 });
     return (out.match(/\d+\.\d+\.\d+/) || [''])[0];
@@ -198,10 +210,8 @@ function writeGitConfig(id) {
     '\temail = ' + email,
     '[credential]',
     '\thelper = manager',
-    '[safe]',
-    '\tdirectory = *',
     '[core]',
-    '\tautocrlf = true',
+    '\tautocrlf = ' + (process.platform === 'win32' ? 'true' : 'input'),
     '\tquotepath = false',
     '[init]',
     '\tdefaultBranch = main',
@@ -219,6 +229,9 @@ function agentEnv(id, opts) {
   const git = writeGitConfig(id);
   const env = {
     ...process.env,
+    // An empty managed project must never discover the dashboard repository.
+    GIT_CEILING_DIRECTORIES: [DIRS.projects, DIRS.worktrees, process.env.GIT_CEILING_DIRECTORIES]
+      .filter(Boolean).join(path.delimiter),
     KILO_PROFILE: id,
     XDG_CONFIG_HOME: p.config,
     XDG_DATA_HOME: p.data,

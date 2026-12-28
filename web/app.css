@@ -574,7 +574,7 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 /* Form grid */
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); }
 
-/* Targets field: header (Кому + controls) above a single wrapped row of chips */
+/* Targets field: header (Assign to + controls) above a single wrapped row of chips */
 .targets-field { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); }
 .targets-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-3); height: 22px; min-height: 22px; }
 .targets-head > span { margin: 0 !important; white-space: nowrap; line-height: 22px; height: 22px; }
@@ -865,14 +865,14 @@ input, select, textarea { font-size: var(--text-base); }
   --panel-hover: var(--bg-hover);
 }
 :root[data-theme="light"] {
-  --bg: #fafaf8; --bg-hover: #efefeb; --bg-active: #e3e3df;
-  --text: #181917; --text-2: #383936; --text-3: #50514e; --text-muted: #636460;
-  --accent: #20211e; --accent-hover: #393a36;
+  --bg: #f7f8ff; --bg-hover: #eeefff; --bg-active: #dedfff;
+  --text: #171938; --text-2: #383c5a; --text-3: #515574; --text-muted: #5b607e;
+  --accent: #5143cf; --accent-hover: #4032ab;
 }
 :root[data-theme="dark"] {
-  --bg: #131412; --bg-hover: #2b2c29; --bg-active: #393a36;
-  --panel-solid: #1d1e1b; --text: #fafaf8; --text-muted: #b2b3af;
-  --accent: #c6ee87; --accent-hover: #dcf7b1;
+  --bg: #101326; --bg-hover: #272b49; --bg-active: #343958;
+  --panel-solid: #1b1e36; --text: #fafaff; --text-muted: #bfc2df;
+  --accent: #bfb8ff; --accent-hover: #d8d4ff;
 }
 [hidden] { display: none !important; }
 .app { max-width: none; padding: 0; }
@@ -893,22 +893,21 @@ input, select, textarea { font-size: var(--text-base); }
 .top-actions svg { stroke-width: 1.55; }
 .stage {
   position: relative; isolation: isolate; min-height: calc(100svh - 80px);
-  display: grid; place-items: center; padding: 75px 16px 130px;
+  display: grid; place-items: center; padding: 56px 16px 190px;
 }
-.stage #asciiCanvas { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: 1; }
+.stage #asciiCanvas { pointer-events: none; position: absolute; inset: auto 0 0; width: 100%; height: min(49%, 510px); z-index: -1; }
 .workspace { width: min(100%, 720px); min-width: 0; }
 #question {
-  font: 400 clamp(36px,5vw,74px)/1.1 var(--font-sans);
-  text-align: center; letter-spacing: -.067em; margin: 0 0 34px;
+  font: 600 clamp(36px,4.6vw,72px)/1.1 var(--font-sans);
+  text-align: center; letter-spacing: -.067em; margin: 0 0 12px;
 }
-#question span { color: var(--text-muted); }
+#question span, .wordmark svg { color: var(--accent); }
 .composer {
   padding: 20px; border-radius: 24px; border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel-solid) 76%, transparent);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 16px 48px #17181109, 0 3px 8px #17181105;
+  background: var(--panel-solid);
+  box-shadow: 0 18px 48px #35307412, 0 3px 8px #35307409;
 }
-.composer:focus-within { border-color: var(--text-3); }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 #prompt {
   background: transparent; display: block; border: 0; box-shadow: none; outline: none;
   padding: 3px 5px; font: 400 18px/1.45 var(--font-sans); width: 100%; min-height: 80px; resize: vertical;
@@ -953,8 +952,8 @@ input, select, textarea { font-size: var(--text-base); }
   .wordmark svg { width: 21px; }
   .top-actions .btn.icon { width: 30px; min-width: 0; padding: 4px; }
   .routes { justify-content: space-between; gap: 5px; font-size: 13px; }
-  .stage { padding: 80px 14px 108px; grid-template-columns: minmax(0,1fr); }
-  .stage #asciiCanvas { mask-image: linear-gradient(black,transparent 35%,transparent 64%,black); }
+  .stage { padding: 44px 14px 170px; grid-template-columns: minmax(0,1fr); }
+  .stage #asciiCanvas { height: 30%; }
   .composer { padding: 13px; border-radius: 19px; }
   #question { font-size: 8.9vw; }
   .launch kbd { display: none; }
@@ -1002,3 +1001,34 @@ input, select, textarea { font-size: var(--text-base); }
   .section-head .segmented { border-radius: 14px; }
   .section-head .seg { flex: auto; }
 }
+.intro { text-align: center; margin: 0 auto 30px; font-size: 16px; color: var(--text-muted); line-height: 1.5; }
+.routes a[aria-current] { color: var(--accent); border-width: 2px; }
+.workspace { align-self: center; }
+.workspace .targets .seg { min-width: 46px; min-height: 34px; font-size: 13px; }
+.workspace .targets .seg:not(.active) { background: var(--panel-solid); }
+.starters { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.starters button, .stage-foot > * {
+  display: inline-flex; align-items: center; gap: 8px; border-radius: 24px;
+  background: var(--panel-solid); padding: 9px 14px; border: 1px solid var(--line-soft);
+  font-size: 13px; color: var(--text-2);
+}
+.starters button { cursor: pointer; }
+.starters svg { height: 16px; width: 16px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linejoin: round; }
+.starters button:hover, .stage-foot a:hover { border-color: var(--accent); color: var(--accent); }
+.stage-foot a { color: var(--text-2); }
+button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 650px) {
+  .intro { font-size: 14px; max-width: 30ch; margin-bottom: 20px; }
+  .starters { gap: 5px; margin-top: 14px; }
+  .starters button, .stage-foot > * { padding: 9px; font-size: 12px; gap: 4px; }
+  .workspace .targets .seg { min-width: 40px; min-height: 40px; }
+  .stage-foot { bottom: 16px; }
+  .modal input, .modal select, #options input, #options select { font-size: 16px; }
+}
+@media (max-width: 400px) { .starters svg { display: none; } }
+.quota-grid { display: grid; gap: 16px; }
+.quota-card { padding: 16px; border-radius: 16px; background: var(--bg); }
+.quota-card h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; }
+.q-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(125px,100%), 1fr)); gap: 10px; margin: 16px 0; }
+.q-row input { width: 100%; }
+.q-actions { display: flex; gap: 6px; flex-wrap: wrap; }

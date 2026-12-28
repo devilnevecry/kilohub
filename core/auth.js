@@ -1,13 +1,5 @@
 'use strict';
-/*
- * Проверка авторизации профилей.
- *
- * Важно: GET /api/v1/models на ai-gateway отвечает 200 даже с мёртвым токеном,
- * поэтому единственный достоверный признак — минимальный реальный запрос
- * инференса: POST /api/v1/chat/completions с max_tokens=1.
- * Один аккаунт = один probe-запрос; результат кэшируется и пишется в
- * data/auth-status.json (переживает перезапуск), а счётчик — в data/auth-probes.json.
- */
+// The gateway model list may accept an expired token. Probe inference with max_tokens=1 and cache the result and count across restarts.
 const fs = require('fs');
 const path = require('path');
 const { DIRS, profilePaths, AGENT_IDS, authToken } = require('./paths');
@@ -19,11 +11,11 @@ const CHAT = '/api/v1/chat/completions';
 const STATUS_FILE = path.join(DIRS.data, 'auth-status.json');
 const PROBES_FILE = path.join(DIRS.data, 'auth-probes.json');
 
-const OK_TTL = 30 * 60 * 1000;      // рабочий токен проверяем не чаще раза в 30 мин
-const BAD_TTL = 15 * 60 * 1000;     // «нужен вход» — тоже кэшируем
-const UNKNOWN_TTL = 60 * 1000;      // сетевые/неопознанные ответы — короткий кэш
+const OK_TTL = 30 * 60 * 1000;      // check valid tokens at most once per 30 min
+const BAD_TTL = 15 * 60 * 1000;     // cache sign-in requests
+const UNKNOWN_TTL = 60 * 1000;      // short cache for network errors
 
-const cache = new Map();            // agent -> результат последней проверки
+const cache = new Map();            // agent -> last result
 
 function fakeAuth() { return process.env.NK_FAKE_MODELS === '1' || process.env.NK_FAKE_AUTH === '1'; }
 
@@ -91,8 +83,8 @@ function probeMeta() {
 
 async function probeInference(aid) {
   const token = tokenFor(aid);
-  if (!token) return { ok: false, needLogin: true, status: 0, code: 'NO_TOKEN', error: 'Нет токена в профиле' };
-  let last = { ok: false, needLogin: false, status: 0, code: null, error: 'Проверка не выполнена' };
+  if (!token) return { ok: false, needLogin: true, status: 0, code: 'NO_TOKEN', error: 'Profile has no token' };
+  let last = { ok: false, needLogin: false, status: 0, code: null, error: 'Verification incomplete' };
   for (const model of probeCandidates()) {
     let res;
     try {
@@ -113,7 +105,7 @@ async function probeInference(aid) {
         signal: AbortSignal.timeout(25000)
       });
     } catch (e) {
-      last = { ok: false, needLogin: false, status: 0, code: 'NETWORK', error: 'Нет связи с ai-gateway: ' + (e && e.message ? e.message : e), model };
+      last = { ok: false, needLogin: false, status: 0, code: 'NETWORK', error: 'Cannot connect to ai-gateway: ' + (e && e.message ? e.message : e), model };
       countProbe(aid, 0, 'NETWORK');
       return last;
     }
@@ -123,12 +115,11 @@ async function probeInference(aid) {
     countProbe(aid, res.status, code);
     if (res.ok) return { ok: true, needLogin: false, status: res.status, code: null, error: null, model };
     if (res.status === 401 || res.status === 403 || code === 'INVALID_TOKEN' || code === 'authentication_required') {
-      return { ok: false, needLogin: true, status: res.status, code: code || 'INVALID_TOKEN', error: 'Токен недействителен для инференса — нужен вход', model };
+      return { ok: false, needLogin: true, status: res.status, code: code || 'INVALID_TOKEN', error: 'Token rejected for inference — sign in', model };
     }
     if (res.status === 429 || code === 'RATE_LIMIT' || code === 'rate_limit_exceeded') {
-      return { ok: true, needLogin: false, status: res.status, code: code || 'RATE_LIMIT', error: null, note: 'Токен принят, но сейчас лимит запросов (429)', model };
+      return { ok: true, needLogin: false, status: res.status, code: code || 'RATE_LIMIT', error: null, note: 'Token accepted, currently rate limited (429)', model };
     }
-    // 400/404/422 чаще всего означают «нет доступа к модели» — пробуем следующую.
     last = { ok: false, needLogin: false, status: res.status, code, error: 'Gateway: HTTP ' + res.status + (code ? ' (' + code + ')' : ''), model };
     if (![400, 404, 422].includes(res.status)) return last;
   }
@@ -142,12 +133,12 @@ async function check(aid, force) {
     status: 0, code: null, error: null, expiresAt: info.expiresAt, expired: info.expired, count: 0
   };
   if (!info.present) {
-    const out = { ...base, needLogin: true, error: 'Нужен вход: в профиле нет токена' };
+    const out = { ...base, needLogin: true, error: 'Sign in to create a profile token' };
     cache.set(aid, out);
     return out;
   }
   if (fakeAuth()) {
-    const out = { ...base, mode: 'fake', ok: true, needLogin: false, status: 200, error: null, note: 'Проверка имитируется (fake-режим)' };
+    const out = { ...base, mode: 'fake', ok: true, needLogin: false, status: 200, error: null, note: 'Simulated authentication (fake-mode)' };
     cache.set(aid, out);
     return out;
   }
@@ -163,9 +154,9 @@ async function check(aid, force) {
   out.at = Date.now();
   cache.set(aid, out);
   writeStatus(aid, out);
-  if (out.ok) log.info(`Вход ${aid}: токен рабочий${out.note ? ' — ' + out.note : ''}`);
-  else if (out.needLogin) log.warn(`Вход ${aid}: требуется вход (${out.code || out.status || 'нет токена'})`);
-  else log.warn(`Вход ${aid}: не удалось проверить — ${out.error || 'причина неизвестна'}`);
+  if (out.ok) log.info(`Sign in ${aid}: valid token${out.note ? ' — ' + out.note : ''}`);
+  else if (out.needLogin) log.warn(`Sign in ${aid}: sign in required (${out.code || out.status || 'no token'})`);
+  else log.warn(`Sign in ${aid}: verification failed — ${out.error || 'unknown reason'}`);
   return out;
 }
 
@@ -183,10 +174,10 @@ async function tokenForAny() {
   return null;
 }
 
-/* Совместимость со старым кодом: обычный GET к gateway. */
+// The gateway model list may accept an expired token. Probe inference with max_tokens=1 and cache the result and count across restarts.
 async function gatewayJson(aid, pathname, opts) {
   const token = tokenFor(aid);
-  if (!token) throw new Error('Нет токена в профиле ' + aid);
+  if (!token) throw new Error('Profile has no token ' + aid);
   const res = await fetch(GATEWAY + pathname, {
     method: (opts && opts.method) || 'GET',
     headers: {

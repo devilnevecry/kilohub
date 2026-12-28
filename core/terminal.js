@@ -20,6 +20,7 @@ function shEnvLines(agent) {
     'export XDG_DATA_HOME=' + shq(p.data),
     'export XDG_STATE_HOME=' + shq(p.state),
     'export XDG_CACHE_HOME=' + shq(p.cache),
+    'export GIT_CEILING_DIRECTORIES=' + shq(env.GIT_CEILING_DIRECTORIES),
     'export GIT_CONFIG_GLOBAL=' + shq(p.gitconfig),
     'export GIT_AUTHOR_NAME=' + shq(env.GIT_AUTHOR_NAME),
     'export GIT_AUTHOR_EMAIL=' + shq(env.GIT_AUTHOR_EMAIL),
@@ -37,6 +38,7 @@ function profileEnvLines(agent) {
     '$env:XDG_DATA_HOME = ' + psq(p.data),
     '$env:XDG_STATE_HOME = ' + psq(p.state),
     '$env:XDG_CACHE_HOME = ' + psq(p.cache),
+    '$env:GIT_CEILING_DIRECTORIES = ' + psq(env.GIT_CEILING_DIRECTORIES),
     '$env:GIT_CONFIG_GLOBAL = ' + psq(p.gitconfig),
     '$env:GIT_AUTHOR_NAME = ' + psq(env.GIT_AUTHOR_NAME),
     '$env:GIT_AUTHOR_EMAIL = ' + psq(env.GIT_AUTHOR_EMAIL),
@@ -51,15 +53,16 @@ function buildScript(agent, opts) {
   const bin = findKiloBin();
   const project = (opts && opts.project) || (opts && opts.task && opts.task.worktreeDir) || a.project;
   ensureDir(project);
-  const role = (opts && opts.role) || a.role || 'code';
+  const selected = (opts && opts.role) || a.role;
+  const role = ['architect', 'reviewer'].includes(selected) ? 'plan' : 'code';
   const model = (opts && opts.model) || a.model || null;
   const lines = [
-    '# Kilohub — профиль ' + agent + ' (сгенерировано автоматически)',
+    '# Kilohub — profile ' + agent + ' (generated automatically)',
     '$Host.UI.RawUI.WindowTitle = ' + psq('Kilo · ' + agent + ' · ' + path.basename(project)),
     ...profileEnvLines(agent),
     'Set-Location -LiteralPath ' + psq(project),
     'Write-Host ' + psq('Kilohub · ' + agent + ' · ' + path.basename(project)) + ' -ForegroundColor Cyan',
-    'Write-Host ' + psq('Профиль изолирован. Выход — /exit или Ctrl+C.') + ' -ForegroundColor DarkGray',
+    'Write-Host ' + psq('Isolated profile. Exit — /exit or Ctrl+C.') + ' -ForegroundColor DarkGray',
     ''
   ];
   const args = ['&', psq(process.execPath), psq(bin.script)];
@@ -68,9 +71,9 @@ function buildScript(agent, opts) {
   if (!IS_WIN) {
     const sh = [
       '#!/bin/sh',
-      '# Kilohub — профиль ' + agent + ' (сгенерировано автоматически)',
+      '# Kilohub — profile ' + agent + ' (generated automatically)',
       ...shEnvLines(agent),
-      'cd -- ' + shq(project),
+      'cd -- ' + shq(project) + ' || exit 1',
       'echo ' + shq('Kilohub · ' + agent + ' · ' + path.basename(project))
     ];
     const shArgs = [shq(process.execPath), shq(bin.script)];
@@ -89,27 +92,27 @@ function buildLoginScript(agent) {
   const p = profilePaths(agent);
   const bin = findKiloBin();
   const lines = [
-    '# Kilohub — вход в Kilo для профиля ' + agent,
-    '$Host.UI.RawUI.WindowTitle = ' + psq('Вход · Kilo · ' + agent),
+    '# Kilohub — sign in to Kilo for profile ' + agent,
+    '$Host.UI.RawUI.WindowTitle = ' + psq('Sign in · Kilo · ' + agent),
     ...profileEnvLines(agent),
     'Set-Location -LiteralPath ' + psq(p.base),
-    'Write-Host ' + psq('Kilohub · вход в Kilo Gateway · ' + agent) + ' -ForegroundColor Cyan',
-    'Write-Host ' + psq('1) Выбери провайдера Kilo Gateway.') + ' -ForegroundColor DarkGray',
-    'Write-Host ' + psq('2) Заверши вход в браузере и вернись в это окно.') + ' -ForegroundColor DarkGray',
-    'Write-Host ' + psq('3) В пульте нажми «Проверить вход» — он подхватит новый токен автоматически.') + ' -ForegroundColor DarkGray',
+    'Write-Host ' + psq('Kilohub · sign in to Kilo Gateway · ' + agent) + ' -ForegroundColor Cyan',
+    'Write-Host ' + psq('1) Choose a provider Kilo Gateway.') + ' -ForegroundColor DarkGray',
+    'Write-Host ' + psq('2) Complete sign-in in the browser and return here.') + ' -ForegroundColor DarkGray',
+    'Write-Host ' + psq('3) Click Verify in Kilohub to detect the new token.') + ' -ForegroundColor DarkGray',
     '',
     ['&', psq(process.execPath), psq(bin.script), psq('auth'), psq('login')].join(' '),
     '',
-    'Write-Host ' + psq('Если вход выполнен — закрой это окно и нажми «Проверить вход» в пульте.') + ' -ForegroundColor Green',
+    'Write-Host ' + psq('After signing in, close this window and click Verify in Kilohub.') + ' -ForegroundColor Green',
     ''
   ];
   if (!IS_WIN) {
     const sh = [
       '#!/bin/sh',
-      '# Kilohub — вход в Kilo для профиля ' + agent,
+      '# Kilohub — sign in to Kilo for profile ' + agent,
       ...shEnvLines(agent),
       'cd -- ' + shq(p.base),
-      'echo ' + shq('Kilohub · вход в Kilo Gateway · ' + agent),
+      'echo ' + shq('Kilohub · sign in to Kilo Gateway · ' + agent),
       shq(process.execPath) + ' ' + shq(bin.script) + ' ' + shq('auth') + ' ' + shq('login')
     ];
     return { script: sh.join('\n'), authFile: p.auth, project: p.base, ext: '.sh' };
@@ -131,7 +134,7 @@ function openTab(title, file) {
       c.unref();
       return { ok: true, method: term, script: file, spawned: true };
     } catch {
-      return { ok: false, error: 'Не найден терминал (' + term + '). Запусти скрипт вручную: sh ' + file, script: file };
+      return { ok: false, error: 'Terminal not found (' + term + '). Run the script manually: sh ' + file, script: file };
     }
   }
   const args = ['-w', '0', 'new-tab', '--title', title, 'powershell.exe', '-NoLogo', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', file];
@@ -156,7 +159,7 @@ function openTab(title, file) {
 }
 
 function open(agent, opts) {
-  if (!S.agent(agent)) return { ok: false, error: 'Неизвестный аккаунт' };
+  if (!S.agent(agent)) return { ok: false, error: 'Unknown account' };
   let built;
   try { built = buildScript(agent, opts || {}); }
   catch (e) { return { ok: false, error: e.message }; }
@@ -166,12 +169,12 @@ function open(agent, opts) {
   fs.writeFileSync(file, (ext === '.sh' ? '' : '\uFEFF') + built.script, 'utf8');
   const r = openTab('Kilo · ' + agent, file);
   if (!r.ok) return r;
-  log.info(`TUI открыт: ${agent} → ${built.project}`);
+  log.info(`TUI opened: ${agent} → ${built.project}`);
   return { ...r, project: built.project, model: built.model, role: built.role };
 }
 
 function openLogin(agent) {
-  if (!S.agent(agent)) return { ok: false, error: 'Неизвестный аккаунт' };
+  if (!S.agent(agent)) return { ok: false, error: 'Unknown account' };
   let built;
   try { built = buildLoginScript(agent); }
   catch (e) { return { ok: false, error: e.message }; }
@@ -179,9 +182,9 @@ function openLogin(agent) {
   const ext = built.ext || '.ps1';
   const file = path.join(DIRS.terminal, 'login-' + agent + '-' + Date.now() + ext);
   fs.writeFileSync(file, (ext === '.sh' ? '' : '\uFEFF') + built.script, 'utf8');
-  const r = openTab('Вход · Kilo · ' + agent, file);
+  const r = openTab('Sign in · Kilo · ' + agent, file);
   if (!r.ok) return r;
-  log.info(`Открыт вход в Kilo: ${agent}`);
+  log.info(`Opened sign-in for Kilo: ${agent}`);
   return { ...r, authFile: built.authFile };
 }
 

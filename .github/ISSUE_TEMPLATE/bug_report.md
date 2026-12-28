@@ -1,28 +1,14 @@
 ---
 name: Bug report
-about: Что-то сломалось
+about: Report a reproducible problem
 title: "[bug] "
 labels: bug
 ---
 
-## Что случилось
+## Expected and observed behavior
 
-Опишите проблему и что вы ожидали.
+## Steps to reproduce
 
-## Шаги воспроизведения
+## Environment
 
-1.
-2.
-3.
-
-## Окружение
-
-- ОС:
-- Node.js (`node -v`):
-- Версия Kilohub:
-- Вывод `nk doctor` (без секретов!):
-
-## Логи
-
-Приложите фрагмент из `data/logs/` или вывода команды. **Не прикладывайте**
-`auth.json`, токены и содержимое `profiles/`.
+Include your OS, Node.js, Kilo CLI and Kilohub versions. Remove secrets, personal paths and private prompts from all diagnostics.

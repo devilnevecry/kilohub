@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/*
- * Kilohub hub MCP — stdio JSON-RPC сервер.
- * Даёт агенту-оркестратору доступ к другим аккаунтам пульта.
- * Токен читается из файла (NK_TOKEN_FILE), в конфиг Kilo не попадает.
- */
+// Local MCP bridge. Read the token from NK_TOKEN_FILE so it stays out of CLI configuration.
 const fs = require('fs');
 
 const API = (process.env.NK_API || 'http://127.0.0.1:4577').replace(/\/+$/, '');
@@ -25,7 +21,7 @@ function rpcError(id, code, message) { send({ jsonrpc: '2.0', id, error: { code,
 
 async function api(pathname, opts) {
   const t = token();
-  if (!t) throw new Error('Токен пульта не найден: ' + TOKEN_FILE);
+  if (!t) throw new Error('Hub token missing: ' + TOKEN_FILE);
   const res = await fetch(API + pathname, {
     method: (opts && opts.method) || 'GET',
     headers: {
@@ -51,33 +47,33 @@ function textResult(value) {
 const TOOLS = [
   {
     name: 'list_agents',
-    description: 'Список аккаунтов Kilohub: статус, модель, проект, квота, очередь. Используй перед делегированием.',
+    description: 'List Kilohub accounts: status, model, project, quota and queue. Check before delegation.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
     name: 'quota',
-    description: 'Квота аккаунта: использовано/лимит, остаток, процент, время сброса, статус limit.',
+    description: 'Account quota: usage, limit, balance, percentage, reset and limit status.',
     inputSchema: {
       type: 'object',
-      properties: { account: { type: 'string', description: 'account1..accountN; по умолчанию текущий' } },
+      properties: { account: { type: 'string', description: 'account1..accountN; defaults to current' } },
       additionalProperties: false
     }
   },
   {
     name: 'delegate',
-    description: 'Делегировать задачу другим аккаунтам. По умолчанию все аккаунты, кроме текущего. Возвращает id задач; результат забери через hub_wait/hub_result.',
+    description: 'Delegate a task to other accounts. Defaults to all except the caller. Returns task IDs; retrieve results with hub_wait/hub_result.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'Полное самодостаточное задание для другого агента' },
-        accounts: { type: 'array', items: { type: 'string' }, description: 'Список account1..accountN' },
-        role: { type: 'string', description: 'Агент/режим: code, reviewer, tester, docs, architect, fast' },
-        model: { type: 'string', description: 'Модель в формате kilo/provider/model (необязательно)' },
-        variant: { type: 'string', description: 'Вариант reasoning (необязательно)' },
-        project: { type: 'string', description: 'Абсолютный путь к проекту (необязательно)' },
-        worktree: { type: 'boolean', description: 'Изолировать в git worktree (по умолчанию true)' },
-        wait: { type: 'boolean', description: 'Дождаться завершения (по умолчанию false)' },
-        timeout_sec: { type: 'number', description: 'Таймаут ожидания, если wait=true (по умолчанию 300)' }
+        prompt: { type: 'string', description: 'Complete standalone task for another agent' },
+        accounts: { type: 'array', items: { type: 'string' }, description: 'List account1..accountN' },
+        role: { type: 'string', description: 'Agent or mode: code, reviewer, tester, docs, architect, fast' },
+        model: { type: 'string', description: 'Model format kilo/provider/model (optional)' },
+        variant: { type: 'string', description: 'Reasoning variant (optional)' },
+        project: { type: 'string', description: 'Absolute project path (optional)' },
+        worktree: { type: 'boolean', description: 'Isolate in git worktree (default true)' },
+        wait: { type: 'boolean', description: 'Wait for completion (default false)' },
+        timeout_sec: { type: 'number', description: 'Wait timeout if wait=true (default 300)' }
       },
       required: ['prompt'],
       additionalProperties: false
@@ -85,12 +81,12 @@ const TOOLS = [
   },
   {
     name: 'wait',
-    description: 'Ждать завершения задачи (до 300 секунд) и вернуть статус, вывод и diff.',
+    description: 'Wait for task completion (up to 300 seconds) and return status, output and diff.',
     inputSchema: {
       type: 'object',
       properties: {
         task_id: { type: 'string' },
-        timeout_sec: { type: 'number', description: 'По умолчанию 120, максимум 300' }
+        timeout_sec: { type: 'number', description: 'Default 120, maximum 300' }
       },
       required: ['task_id'],
       additionalProperties: false
@@ -98,7 +94,7 @@ const TOOLS = [
   },
   {
     name: 'result',
-    description: 'Получить текущий статус, вывод и diff задачи по id.',
+    description: 'Get current status, output and diff for task by id.',
     inputSchema: {
       type: 'object',
       properties: { task_id: { type: 'string' } },
@@ -108,7 +104,7 @@ const TOOLS = [
   },
   {
     name: 'cancel',
-    description: 'Отменить задачу или убрать её из очереди.',
+    description: 'Cancel or dequeue task.',
     inputSchema: {
       type: 'object',
       properties: { task_id: { type: 'string' } },
@@ -123,7 +119,7 @@ async function callTool(name, args) {
   if (name === 'list_agents') return textResult(await api('/api/hub/agents'));
   if (name === 'quota') return textResult(await api('/api/hub/quota' + (a.account ? '?account=' + encodeURIComponent(a.account) : '')));
   if (name === 'delegate') {
-    if (!a.prompt || !String(a.prompt).trim()) throw new Error('prompt обязателен');
+    if (!a.prompt || !String(a.prompt).trim()) throw new Error('prompt required');
     const body = {
       prompt: String(a.prompt),
       accounts: Array.isArray(a.accounts) ? a.accounts : undefined,
@@ -144,19 +140,19 @@ async function callTool(name, args) {
     return textResult(created);
   }
   if (name === 'wait') {
-    if (!a.task_id) throw new Error('task_id обязателен');
+    if (!a.task_id) throw new Error('task_id required');
     const timeout = Math.min(300, Math.max(5, Number(a.timeout_sec) || 120));
     return textResult(await api('/api/hub/wait?id=' + encodeURIComponent(a.task_id) + '&timeout=' + timeout * 1000, { timeout: (timeout + 15) * 1000 }));
   }
   if (name === 'result') {
-    if (!a.task_id) throw new Error('task_id обязателен');
+    if (!a.task_id) throw new Error('task_id required');
     return textResult(await api('/api/hub/result?id=' + encodeURIComponent(a.task_id)));
   }
   if (name === 'cancel') {
-    if (!a.task_id) throw new Error('task_id обязателен');
+    if (!a.task_id) throw new Error('task_id required');
     return textResult(await api('/api/hub/cancel', { method: 'POST', body: { id: a.task_id } }));
   }
-  throw new Error('Неизвестный инструмент: ' + name);
+  throw new Error('Unknown tool: ' + name);
 }
 
 async function handle(msg) {
@@ -181,7 +177,7 @@ async function handle(msg) {
       return ok(id, result);
     } catch (e) {
       process.stderr.write('kilohub-hub: ' + (e && e.message ? e.message : e) + '\n');
-      return ok(id, { content: [{ type: 'text', text: 'Ошибка: ' + (e && e.message ? e.message : e) }], isError: true });
+      return ok(id, { content: [{ type: 'text', text: 'Error: ' + (e && e.message ? e.message : e) }], isError: true });
     }
   }
   if (method === 'shutdown') { ok(id, {}); setTimeout(() => process.exit(0), 50); return; }

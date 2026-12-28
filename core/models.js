@@ -10,11 +10,11 @@ const CACHE_FILE = path.join(DIRS.data, 'models.json');
 const TTL = 5 * 60 * 1000;
 
 const ROLES = [
-  { id: 'code', name: 'Код', hint: 'Основная работа с кодом. Particle-1, иначе лучшая доступная.' },
-  { id: 'reason', name: 'Reasoning', hint: 'Сложные задачи и архитектура. Reflection Beam / Particle-1.' },
-  { id: 'fast', name: 'Быстрый', hint: 'Мелкие правки. Free-flash или auto.' },
-  { id: 'review', name: 'Ревью', hint: 'Проверка изменений. Beam / Particle-1.' },
-  { id: 'free', name: 'Только free', hint: 'Первая бесплатная модель с вариантами.' }
+  { id: 'code', name: 'Developer', hint: 'Everyday coding. Particle-1, or best available.' },
+  { id: 'reason', name: 'Reasoning', hint: 'Architecture and complex tasks. Reflection Beam / Particle-1.' },
+  { id: 'fast', name: 'Fast', hint: 'Small changes. Free-flash or auto.' },
+  { id: 'review', name: 'Review', hint: 'Check changes. Beam / Particle-1.' },
+  { id: 'free', name: 'Only free', hint: 'First free model with variants.' }
 ];
 
 const WANT = {
@@ -123,7 +123,7 @@ async function fetchCatalog(force) {
   }
   const any = await auth.tokenForAny();
   if (!any) {
-    cat = { at: cat.at || 0, models: cat.models || [], error: 'Нет ни одного токена в профилях', source: cat.source || 'none' };
+    cat = { at: cat.at || 0, models: cat.models || [], error: 'No profile tokens available', source: cat.source || 'none' };
     return cat;
   }
   try {
@@ -134,15 +134,15 @@ async function fetchCatalog(force) {
     cat = { at: Date.now(), models, error: null, source: 'gateway', agent: any.agent };
     ensureDir(DIRS.data);
     try { writeJson(CACHE_FILE, { at: cat.at, models }); } catch { /* cache is best effort */ }
-    log.info(`Каталог моделей обновлён: ${models.length} моделей`);
+    log.info(`Model catalog refreshed: ${models.length} models`);
   } catch (e) {
     cat = {
       at: cat.at || Date.now(),
       models: cat.models || [],
-      error: 'Не удалось обновить каталог: ' + (e && e.message ? e.message : e),
+      error: 'Could not refresh catalog: ' + (e && e.message ? e.message : e),
       source: cat.source || 'cache'
     };
-    log.warn('Каталог моделей: ' + cat.error);
+    log.warn('Model catalog: ' + cat.error);
   }
   return cat;
 }
@@ -174,13 +174,13 @@ function setModel(accounts, ref, variant) {
   }
   S.saveNow();
   S.emit('agents', list.map(a => S.publicAgent(S.agent(a))));
-  log.info(`Модель ${ref || '—'} применена: ${list.join(', ')}`);
+  log.info(`Model ${ref || '—'} applied: ${list.join(', ')}`);
   return list;
 }
 
 function applyPreset(accounts, roleId) {
   const p = resolvePreset(cat.models, roleId);
-  if (!p.available) throw new Error('Каталог моделей пуст — нечего применять');
+  if (!p.available) throw new Error('Model catalog is empty');
   const list = setModel(accounts, p.model, p.variant);
   for (const a of list) {
     S.updateAgent(a, { role: p.role }, true);

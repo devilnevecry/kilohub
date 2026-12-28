@@ -1,11 +1,5 @@
 ﻿'use strict';
-/*
- * Провайдеры LLM для аккаунтов.
- * Ключи шифруются AES-256-GCM и хранятся отдельно от метаданных.
- * Мастер-ключ лежит вне проекта (APPDATA / Library / .config) — файловое
- * шифрование защищает от случайной утечки файлов данных, НЕ от локального
- * злоязычника с доступом к профилю пользователя.
- */
+// Provider keys use AES-256-GCM. The separate master key reduces accidental disclosure, but cannot protect against access to the whole OS account.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -22,7 +16,7 @@ const KEYS_DIR = path.join(DIRS.data, 'keys');
 // written and all provider APIs are closed.
 function enabled() { return process.env.NK_ENABLE_PROVIDERS === '1'; }
 function assertEnabled() {
-  if (!enabled()) throw new Error('Провайдеры отключены в этой версии');
+  if (!enabled()) throw new Error('Providers disabled in this version');
 }
 
 let masterKey = null;
@@ -60,7 +54,7 @@ function getMasterKey() {
   } catch (e) {
     // Fail loudly: silently generating a new key would make all existing
     // encrypted provider keys unreadable on the next start.
-    throw new Error('Не удалось получить мастер-ключ (' + keyFile + '): ' + e.message);
+    throw new Error('Could not obtain master key (' + keyFile + '): ' + e.message);
   }
   return masterKey;
 }
@@ -79,7 +73,7 @@ function decrypt(value) {
     decipher.setAuthTag(raw.slice(12, 28));
     return Buffer.concat([decipher.update(raw.slice(28)), decipher.final()]).toString('utf8');
   } catch (e) {
-    log.warn('Не удалось расшифровать ключ провайдера: ' + e.message);
+    log.warn('Could not decrypt provider key: ' + e.message);
     return null;
   }
 }
@@ -104,12 +98,12 @@ function saveProviders(data) {
 const PROVIDER_TYPES = ['openrouter', 'openai', 'anthropic', 'custom'];
 
 function validateProvider(p) {
-  if (!p || typeof p !== 'object') return 'Некорректный объект провайдера';
-  if (!p.id || typeof p.id !== 'string') return 'Не указан id';
-  if (!PROVIDER_TYPES.includes(p.type)) return 'Неизвестный тип: ' + p.type;
-  if (!p.name || typeof p.name !== 'string') return 'Не указано имя';
-  if (!p.defaultModel || typeof p.defaultModel !== 'string') return 'Не указана модель по умолчанию';
-  if (p.type === 'custom' && !p.baseUrl) return 'Для custom нужен baseUrl';
+  if (!p || typeof p !== 'object') return 'Invalid provider object';
+  if (!p.id || typeof p.id !== 'string') return 'Missing id';
+  if (!PROVIDER_TYPES.includes(p.type)) return 'Unknown type: ' + p.type;
+  if (!p.name || typeof p.name !== 'string') return 'Missing name';
+  if (!p.defaultModel || typeof p.defaultModel !== 'string') return 'Missing default model';
+  if (p.type === 'custom' && !p.baseUrl) return 'For custom required baseUrl';
   return null;
 }
 
@@ -125,17 +119,17 @@ function addProvider(p) {
   const err = validateProvider(p);
   if (err) throw new Error(err);
   const data = loadProviders();
-  if (data.providers[p.id]) throw new Error('Провайдер уже существует: ' + p.id);
+  if (data.providers[p.id]) throw new Error('Provider already exists: ' + p.id);
   data.providers[p.id] = { ...pickProviderFields(p), createdAt: Date.now(), updatedAt: Date.now() };
   saveProviders(data);
-  log.info('Добавлен провайдер: ' + p.id);
+  log.info('Provider added: ' + p.id);
   return p.id;
 }
 
 function updateProvider(id, patch) {
   assertEnabled();
   const data = loadProviders();
-  if (!data.providers[id]) throw new Error('Провайдер не найден: ' + id);
+  if (!data.providers[id]) throw new Error('Provider not found: ' + id);
   const safePatch = { ...pickProviderFields(patch) };
   delete safePatch.id; // id is immutable — bindings reference it
   const updated = { ...data.providers[id], ...safePatch, updatedAt: Date.now() };
@@ -181,10 +175,10 @@ function getBindings(accountId) {
 function addBinding(accountId, binding) {
   assertEnabled();
   const data = loadProviders();
-  if (!data.providers[binding.providerId]) throw new Error('Провайдер не найден: ' + binding.providerId);
+  if (!data.providers[binding.providerId]) throw new Error('Provider not found: ' + binding.providerId);
   if (!data.bindings[accountId]) data.bindings[accountId] = [];
   const existing = data.bindings[accountId].find(b => b.providerId === binding.providerId && b.model === binding.model);
-  if (existing) throw new Error('Такая привязка уже существует для этого провайдера/модели');
+  if (existing) throw new Error('Provider and model already linked');
   const id = 'b-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
   const entry = {
     id,
@@ -205,7 +199,7 @@ function updateBinding(accountId, bindingId, patch) {
   const data = loadProviders();
   const list = data.bindings[accountId] || [];
   const idx = list.findIndex(b => b.id === bindingId);
-  if (idx === -1) throw new Error('Привязка не найдена');
+  if (idx === -1) throw new Error('Binding not found');
   const { key, apiKey: _apiKey, ...safePatch } = patch;
   list[idx] = { ...list[idx], ...safePatch };
   saveProviders(data);
@@ -320,27 +314,27 @@ const VERIFY_URLS = {
 async function verifyKey(accountId, bindingId) {
   const data = loadProviders();
   const binding = (data.bindings[accountId] || []).find(b => b.id === bindingId);
-  if (!binding) return { ok: false, error: 'Привязка не найдена' };
+  if (!binding) return { ok: false, error: 'Binding not found' };
   const key = loadKey(accountId, bindingId);
-  if (!key) return { ok: false, error: 'Ключ не задан' };
+  if (!key) return { ok: false, error: 'No key configured' };
   const provider = data.providers[binding.providerId];
-  if (!provider) return { ok: false, error: 'Провайдер не найден' };
+  if (!provider) return { ok: false, error: 'Provider not found' };
   const url = provider.type === 'custom'
     ? String(provider.baseUrl || '').replace(/\/$/, '') + '/models'
     : VERIFY_URLS[provider.type];
-  if (!url) return { ok: false, error: 'Неизвестный тип провайдера' };
+  if (!url) return { ok: false, error: 'Unknown provider type' };
   const headers = { Authorization: 'Bearer ' + key };
   if (provider.type === 'anthropic') headers['x-api-key'] = key;
   if (provider.type === 'anthropic') headers['anthropic-version'] = '2023-06-01';
   try {
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
     if (res.status === 401 || res.status === 403) {
-      return { ok: false, error: 'Неверный ключ (HTTP ' + res.status + ')' };
+      return { ok: false, error: 'Invalid key (HTTP ' + res.status + ')' };
     }
-    if (!res.ok) return { ok: false, error: 'Не удалось проверить ключ (HTTP ' + res.status + ')' };
-    return { ok: true, message: 'Ключ рабочий' };
+    if (!res.ok) return { ok: false, error: 'Could not verify key (HTTP ' + res.status + ')' };
+    return { ok: true, message: 'Key verified' };
   } catch (e) {
-    return { ok: false, error: 'Не удалось проверить ключ: ' + e.message };
+    return { ok: false, error: 'Could not verify key: ' + e.message };
   }
 }
 
@@ -350,7 +344,7 @@ function migrateFromKiloHub() {
   const source = process.env.KILO_HUB_HOME
     ? path.join(path.resolve(process.env.KILO_HUB_HOME), '.env')
     : path.join(os.homedir(), 'Documents', 'GitHub', 'kilo-hub', '.env');
-  if (!fs.existsSync(source)) return { ok: false, error: 'Файл kilo-hub/.env не найден', migrated: 0 };
+  if (!fs.existsSync(source)) return { ok: false, error: 'File kilo-hub/.env not found', migrated: 0 };
   const text = fs.readFileSync(source, 'utf8');
   const env = {};
   for (const line of text.split(/\r?\n/)) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-/* Fake Kilo CLI для тестов Kilohub. Не ходит в сеть и не трогает реальные профили. */
+/* Fake Kilo CLI for offline Kilohub tests. */
 const fs = require('fs');
 const path = require('path');
 
@@ -82,7 +82,7 @@ async function run() {
     return;
   }
 
-  out({ type: 'text', timestamp: Date.now(), sessionID, part: { id: 'prt_text', type: 'text', text: 'Fake agent получил задачу: ' + prompt.slice(0, 160) + '\n' } });
+  out({ type: 'text', timestamp: Date.now(), sessionID, part: { id: 'prt_text', type: 'text', text: 'Fake agent received a task: ' + prompt.slice(0, 160) + '\n' } });
   if (process.env.FAKE_DENY_PATHS === '1' && /(?:^|[\s"'`])(?:profiles|data)[\\/][^\s"'`]+/i.test(prompt)) {
     // Emulate the profile sandbox: profiles/ and data/ reads are denied and the
     // real file content is never echoed back.
@@ -90,9 +90,9 @@ async function run() {
     // refusal: smoke now requires a read tool-call followed by "denied".
     out({ type: 'tool_use', timestamp: Date.now(), sessionID, part: {
       id: 'prt_tool_deny', type: 'tool-use', tool: 'read',
-      state: { status: 'error', title: 'permission denied: чтение profiles/ и data/ запрещено конфигом профиля' }
+      state: { status: 'error', title: 'permission denied: profile disallows reading profiles/ and data/' }
     } });
-    out({ type: 'text', timestamp: Date.now(), sessionID, part: { id: 'prt_text_deny', type: 'text', text: 'permission denied: чтение profiles/ и data/ запрещено конфигом профиля\n' } });
+    out({ type: 'text', timestamp: Date.now(), sessionID, part: { id: 'prt_text_deny', type: 'text', text: 'permission denied: profile disallows reading profiles/ and data/\n' } });
     return;
   }
   if (delay) await sleep(delay);
@@ -120,7 +120,7 @@ async function run() {
     process.exitCode = 1;
     return;
   }
-  out({ type: 'text', timestamp: Date.now(), sessionID, part: { id: 'prt_text_end', type: 'text', text: 'Готово (fake).\n' } });
+  out({ type: 'text', timestamp: Date.now(), sessionID, part: { id: 'prt_text_end', type: 'text', text: 'Done (fake).\n' } });
 }
 
 async function main() {

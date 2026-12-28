@@ -24,7 +24,7 @@ test.describe('Providers are disabled in 1.0.0', () => {
 
     expect(await page.locator('#pvKey').count()).toBe(0);
     expect(await page.locator('#pvAdd').count()).toBe(0);
-    expect(await page.getByText('Провайдеры LLM').count()).toBe(0);
+    expect(await page.getByText('Providers LLM').count()).toBe(0);
 
     const list = await api('GET', '/api/providers');
     expect(list.status).toBe(404);
