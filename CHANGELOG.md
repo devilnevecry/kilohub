@@ -1,96 +1,19 @@
 # Changelog
 
-Все значимые изменения фиксируются здесь. Формат: [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
-версии следуют [Semantic Versioning](https://semver.org/lang/ru/).
-
 ## [Unreleased]
 
-### Планируется
-
-- Изоляция процессов агентов на уровне ОС (отдельный пользователь или контейнер)
-  вместо best-effort path-правил.
-- Живая проверка Telegram-уведомлений на реальном боте и ручной проход на macOS.
+- Introduced an English workspace with editable task templates, keyboard navigation, mobile controls and a static landscape for both themes.
+- Fixed stale task rows, drawer status and batch cancellation. Stopping a batch allows subsequent runs.
+- Map roles to instructions for the native Kilo code agent. Preserve existing worktrees on retry and report Git failures.
+- Reduced idle quota writes and duplicate requests. Git identity checks no longer create test commits.
 
 ## [1.1.0] - 2026-12-14
 
-### Добавлено
+- Added installation for one to nine profiles, profile management, portable project paths, diagnostics and repair.
+- Added the task workspace, model catalog, account controls and responsive layouts.
+- Improved profile isolation, launcher locking and support for moving an installation between systems.
 
-- Установщик `bin/install.js` и корневые ярлыки `install.bat` / `install.command` / `install.sh` (через `platform/<os>/install.sh`): проверяет Node.js 22+ и Kilo CLI, предлагает поставить `@kilocode/cli`, спрашивает число аккаунтов (1..9), создаёт профили/проекты/конфиги и ставит команды `kilo`, `kilo1..kiloN` в PATH. Повторный запуск безопасен.
-- Число аккаунтов стало настраиваемым (`data/accounts.json`), все модули, CLI и панель читают его вместо жёстких `account1..5`. `NK_ACCOUNTS` переопределяет значение для тестов.
-- Удаление профилей: панель (карточка аккаунта → опасная зона), `nk profile rm <accountN|N>`, API `DELETE /api/agents/<id>`. Профиль удаляется вместе с токеном, старшие профили сдвигаются вниз с сохранением логинов; удаление при активных задачах запрещено (409).
-- Диагностика и починка установки: `nk doctor` / `nk repair`, панель «Настройки → Диагностика и починка», `GET /api/doctor`, `POST /api/repair` (`core/doctor.js`). Repair восстанавливает профили, git-идентичность, конфиги, пути в `kilo.db` и шиммы `kilo/kiloN`.
-- `nk uninstall` снимает шиммы `kilo*`; с `--purge --yes` дополнительно удаляет `profiles/`, `projects/`, `worktrees/` и `data/`.
-- Динамическое число аккаунтов в живом процессе: `paths.setAccountCount` мутирует `AGENT_IDS` на месте и пишет `data/accounts.json`, поэтому удаление профиля применяется без рестарта панели.
-- README переписан как публичный: бейджи, mermaid-схема архитектуры, CLI-справочник, таблица устранения проблем; добавлены CONTRIBUTING и GitHub-шаблоны issue/PR.
-- MCP настраиваются отдельно для каждого аккаунта: реестр в `profiles/<account>/config/kilo/mcp-registry.json`, переопределение встроенных серверов через `--override`, миграция старого общего реестра командой `mcp migrate-shared`.
-- Платформенные ярлыки вынесены в `platform/windows/`, `platform/macos/`, `platform/linux/`; корневые файлы (`install.*`, `launch.*`, `kilo*`, `start.*`, `stop.*`, `run.*`, `setup.*`, `activate.*`) — совместимые форвардеры. `activate.ps1` / `activate.sh` добавляют ярлыки в PATH текущей сессии без сохранения абсолютных путей.
-- Тест «копия под другим именем»: проверяет, что всё работает после переноса папки и смены её названия.
-- `core/kilo-db.js`: при переносе профилей между ОС автоматически переносит устаревшие пути проекта в `kilo.db` (worktree, sandboxes, project_directory) на текущий корень. Заодно чинит пути агентов и задач в `data/state.json`. Вызывается из `bin/kilo.js`, установщика, `bin/setup.js sync` и при старте пульта.
+## [1.0.0] - 2026-11-29
 
-### Изменено
-
-- Репозиторий собран в плоской структуре в корне: исходники (`bin/`, `core/`, `mcp/`, `web/`, `tests/`, `scripts/`), ОС-оболочки и установщики — в `platform/<os>/`, документация — в `docs/`, корневые `install.*` — форвардеры в `platform/<os>/`. Папка репозитория после клонирования (имя неважно) — точка входа (три установщика, `bin/`, `core/`, `platform/`, `docs/`); подкаталога `app/` нет.
-- Панель: новый визуальный слой (спокойная тёмная/светлая темы, солидные поверхности вместо glass-бликов, приглушённый ASCII-фон, SVG-иконки вместо текстовых глифов в пустых состояниях, тостах и кнопках закрытия; добавлен отсутствовавший стиль `.btn.danger`).
-- Инструкции AGENTS.md и пути больше не зависят от имени папки Kilohub.
-- Корневые POSIX-форвардеры выбирают `macos/` на Darwin и `linux/` на остальных системах.
-- README начинается с раздела установки: установка одной командой и понятная ошибка, если Kilo CLI не установлен.
-
-- Документация приведена к фактическому плоскому layout репозитория (CHANGELOG, README, коррекция к Block 11 в `docs/PROGRESS.md`); устаревший `docs/LICENSE.draft` удалён, действующий `LICENSE` уже в репозитории.
-
-### Исправлено
-
-- Платформенные лаунчеры (31 файл в `platform/**`) указывали на несуществующий `platform/bin/`: документированная установка через корневые `install.*` не работала.
-- `bin/launch.js` не учитывал `NK_OPEN=0` и открывал вкладки браузера во время тестов.
-- Гонка отмены задачи в scheduler/supervisor, бесконечный перезапуск `nk run`, POSIX-экранирование в терминальных скриптах, `nk store` с объектом вместо бинаря Kilo.
-- macOS: после копирования папки из Windows `kilo` падал с `Unexpected server error` — в `profiles/*/data/kilo/kilo.db` оставались пути `C:/...`.
-- macOS: снятые при скачивании архива права (`launch.command` без `+x`) и карантин файлов; добавлен раздел в README.
-- `macos/stop.sh` и `linux/stop.sh` работают из любого каталога, а `bin/nk.js` учитывает `NK_HOME`.
-- `npm test` на macOS: проверка переносимости сравнивает реальные пути (`/var` → `/private/var`) и тесты больше не оставляют живые серверы после зелёного прогона.
-
-## [1.0.0] — 2026-11-29
-
-### Добавлено
-- Пульт для 5 изолированных аккаунтов Kilo CLI (XDG-профили, квоты, модели, MCP, git-worktree).
-- Задачи в двух режимах: напрямую на аккаунты и через оркестратор с делегированием `hub_*`.
-- Агент `conductor` для роли `orchestrator`: проверка, что работа реально делегирована,
-  и один автоповтор, если оркестратор завершился без дочерних задач.
-- Повтор при перегрузке бесплатной модели: максимум один ретрай с паузой не менее 30 с,
-  fallback на другую модель и джиттер при одновременном старте задач на одной модели.
-- Надёжный повтор/продолжение: backoff с jitter, чекпоинты шагов, `--session` Kilo CLI,
-  continue-from/skip-step/change-model-retry/stop, восстановление отложенных ретраев после рестарта.
-- Telegram-уведомления: 5 событий, агрегация 30 с со счётчиком, ретраи с `retry_after`,
-  маскирование секретов в API, импорт из `kilo-hub/.env`. Экспериментальная фича: проверена на тестовом стенде, не на реальном Telegram.
-- Launcher в один клик для Windows/macOS/Linux, один экземпляр, фактический порт.
-- Режим `nk run --accounts N`: прямой запуск Kilo CLI по аккаунтам (1–5, имена `account1..account5` или список вида `1,3,5`) без хаба/оркестратора, per-account порт/pid/token, проверка авторизации, stagger, backoff, graceful stop.
-- Офлайн-настройка `setup.bat` / `setup.sh` / `node bin/setup.js`: MCP, модели, квоты и синхронизация профилей для всех или выбранных аккаунтов без веб-сервера.
-- Ярлыки `kilo1..kilo5` / `kilo.bat` (Windows) и `kilo1..kilo5.sh` / `kilo.sh` (POSIX): Kilo CLI в текущем каталоге с профилем выбранного аккаунта; общий `kilo` запрашивает номер перед запуском. Установка в PATH — `npm run install:cli`.
-- Провайдеры отключены в 1.0.0: аккаунты работают через Kilo Gateway; для включения в dev — флаг `NK_ENABLE_PROVIDERS=1`.
-- ESLint, CI на Windows/macOS/Linux, Playwright UI-тесты, release-архивы.
-
-### Исправлено
-- XSS в `esc()` (ранее тождественная замена).
-- Конфликт авторетрая 429 и лимита квоты; двойной сервер при медленном health.
-- Утечки RAF/ResizeObserver ASCII-фона, гонка drawer, `aria-checked`, автотема.
-- Хардкоды путей и Windows-specific утилиты в core-коде.
-- Права агентов на чтение `profiles`/`data` строятся от фактических путей и
-  привязаны к абсолютным путям установки (оба разделителя, регистр, realpath/8.3),
-  без голых подстрок; `grep`/`glob`/`list` по умолчанию запрещены, явное включение —
-  `NK_ALLOW_SEARCH_TOOLS=1`. Защита best-effort и полностью не подтверждена:
-  bash с относительными путями из корня Kilohub обходит path-правила (Kilo не
-  проверяет workdir); токены остаются в `profiles/<n>/data/kilo/auth.json` и
-  доступны процессу агента на уровне ОС; настоящая песочница планируется отдельно — см. README.
-- Задачи с `cwd` внутри `profiles/`/`data/` отклоняются; секреты маскируются `***`
-  в логах, событиях, UI, smoke-report и Telegram (маскировка не скрывает их от модели).
-
-### Известные ограничения 1.0.0
-
-- Защита best-effort: bash с `workdir` внутри Kilohub обходит path-правила Kilo;
-  токены аккаунтов доступны процессу агента на уровне ОС. Не запускать на недоверенных
-  промптах и репозиториях; для жёсткой изоляции нужны отдельный пользователь ОС,
-  контейнер или VM (планируется).
-- macOS и CI не проверены (GitHub Actions заблокирован биллингом), артефакты собраны локально.
-- Провайдеры выключены по умолчанию, Telegram экспериментальный, поиск включается
-  явной настройкой `NK_ALLOW_SEARCH_TOOLS=1`.
-
-[1.1.0]: https://github.com/devilnevecry/kilohub
-[1.0.0]: https://github.com/devilnevecry/kilohub
+- Released the local dashboard, CLI, task supervisor, queue and account profiles.
+- Added model selection, quotas, MCP delegation, worktree actions, recovery checkpoints and Telegram notifications.

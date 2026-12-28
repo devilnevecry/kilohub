@@ -13,7 +13,7 @@ const DEFAULTS = [
   {
     id: 'hub',
     name: 'Kilohub Hub',
-    description: 'Управление другими аккаунтами: список, квота, делегирование, ожидание, отмена.',
+    description: 'Manage accounts, quotas, delegation, waiting and cancellation.',
     type: 'local',
     command: ['node', path.join(__dirname, '..', 'mcp', 'hub-mcp.js')],
     environment: { NK_API: 'http://127.0.0.1:${port}', NK_AGENT: '${agent}', NK_TOKEN_FILE: '${home}/data/hub.token' },
@@ -24,7 +24,7 @@ const DEFAULTS = [
   {
     id: 'filesystem',
     name: 'Filesystem',
-    description: 'Файловые операции в папке проекта аккаунта.',
+    description: 'File operations within the account project.',
     type: 'local',
     command: ['npx', '-y', '@modelcontextprotocol/server-filesystem@2.4.0', '${project}'],
     environment: {},
@@ -34,7 +34,7 @@ const DEFAULTS = [
   {
     id: 'git',
     name: 'Git',
-    description: 'Операции с git-репозиторием (Python mcp-server-git).',
+    description: 'Operations with Git repository (Python mcp-server-git).',
     type: 'local',
     command: ['uvx', 'mcp-server-git'],
     environment: {},
@@ -44,7 +44,7 @@ const DEFAULTS = [
   {
     id: 'fetch',
     name: 'Fetch',
-    description: 'Загрузка веб-страниц и markdown (Python mcp-server-fetch).',
+    description: 'Fetch pages and markdown (Python mcp-server-fetch).',
     type: 'local',
     command: ['uvx', 'mcp-server-fetch'],
     environment: {},
@@ -54,7 +54,7 @@ const DEFAULTS = [
   {
     id: 'playwright',
     name: 'Playwright',
-    description: 'Браузерная автоматизация и скриншоты (Chromium).',
+    description: 'Browser automation and screenshots (Chromium).',
     type: 'local',
     command: ['npx', '-y', '@playwright/mcp@latest', '--browser', 'chromium', '--headless'],
     environment: {},
@@ -225,19 +225,19 @@ function apply(ids, accounts) {
   const list = (accounts && accounts.length ? accounts : AGENT_IDS).filter(a => AGENT_IDS.includes(a));
   const result = {};
   for (const a of list) result[a] = setForAgent(a, ids);
-  log.info('MCP применены: ' + list.join(', ') + ' → ' + (ids || []).join(', '));
+  log.info('MCP applied: ' + list.join(', ') + ' → ' + (ids || []).join(', '));
   return result;
 }
 
 function addCustom(input, accounts) {
   const list = (accounts && accounts.length ? accounts : AGENT_IDS).filter(a => AGENT_IDS.includes(a));
-  if (!list.length) throw new Error('Укажи хотя бы один аккаунт');
+  if (!list.length) throw new Error('Select at least one account');
   const id = String(input.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^-+|-+$/g, '');
-  if (!id || id.length < 2) throw new Error('ID сервера: минимум 2 символа (a-z, 0-9, -, _)');
+  if (!id || id.length < 2) throw new Error('ID server: minimum 2 characters (a-z, 0-9, -, _)');
   let command = input.command;
   if (typeof command === 'string') command = command.trim().split(/\s+/).filter(Boolean);
   const isRemote = !!input.url;
-  if (!isRemote && (!Array.isArray(command) || !command.length)) throw new Error('Укажи команду запуска или URL');
+  if (!isRemote && (!Array.isArray(command) || !command.length)) throw new Error('Enter a launch command or URL');
   const entry = {
     id,
     name: input.name || id,
@@ -253,7 +253,7 @@ function addCustom(input, accounts) {
   const out = [];
   for (const a of list) {
     if (DEFAULTS.some(d => d.id === id) && !entry.override) {
-      throw new Error('ID ' + id + ' занят встроенным сервером; для переопределения укажи override');
+      throw new Error('ID ' + id + ' reserved by a built-in server; to override specify override');
     }
     const reg = readRegistry(a);
     const i = reg.custom.findIndex(c => c.id === id);
@@ -262,7 +262,7 @@ function addCustom(input, accounts) {
     writeRegistry(reg, a);
     out.push(a);
   }
-  log.info('Добавлен MCP-сервер ' + id + ': ' + out.join(', '));
+  log.info('Added MCP-server ' + id + ': ' + out.join(', '));
   return { ...entry, accounts: out };
 }
 
@@ -279,8 +279,8 @@ function removeCustom(id, accounts) {
     const s = S.agent(a);
     if (s.mcp && s.mcp.includes(id)) setForAgent(a, s.mcp.filter(x => x !== id));
   }
-  if (!changed) throw new Error('Свой сервер не найден ни у одного аккаунта');
-  log.info('Удалён MCP-сервер ' + id + ' у ' + list.join(', '));
+  if (!changed) throw new Error('No accounts have this custom server');
+  log.info('Removed MCP-server ' + id + ' on ' + list.join(', '));
   return true;
 }
 
@@ -310,7 +310,7 @@ function probeLocal(entry, agent) {
     let child;
     const timer = setTimeout(() => {
       killTree(child && child.pid);
-      resolve({ ok: false, tools: [], error: 'Таймаут проверки MCP (' + Math.round(TIMEOUT / 1000) + ' с)' });
+      resolve({ ok: false, tools: [], error: 'Verification timed out MCP (' + Math.round(TIMEOUT / 1000) + ' s)' });
     }, TIMEOUT);
     const done = (r) => { clearTimeout(timer); killTree(child && child.pid); resolve(r); };
     try {
@@ -345,7 +345,7 @@ function probeLocal(entry, agent) {
     child.stderr.on('data', d => { err = (err + d.toString('utf8')).slice(-3000); });
     child.on('error', e => done({ ok: false, tools: [], error: e.message }));
     child.on('exit', code => {
-      if (code !== null) setTimeout(() => done({ ok: tools.length > 0, tools, error: tools.length ? null : ('Процесс завершился с кодом ' + code + (err ? ': ' + err.split('\n').slice(-3).join(' ') : '')) }), 100);
+      if (code !== null) setTimeout(() => done({ ok: tools.length > 0, tools, error: tools.length ? null : ('Process exited with code ' + code + (err ? ': ' + err.split('\n').slice(-3).join(' ') : '')) }), 100);
     });
     try {
       child.stdin.write(JSON.stringify({
@@ -367,7 +367,7 @@ async function probeRemote(entry) {
       signal: AbortSignal.timeout(20000)
     });
     if (!res.ok) return { ok: false, tools: [], error: 'HTTP ' + res.status };
-    return { ok: true, tools: [], error: null, note: 'Удалённый сервер ответил; список инструментов проверится при подключении Kilo' };
+    return { ok: true, tools: [], error: null, note: 'Remote server responded; tools will be checked on connection Kilo' };
   } catch (e) { return { ok: false, tools: [], error: e.message }; }
 }
 
@@ -384,7 +384,7 @@ function kiloMcpList(agent) {
       const re = /([✓✗○])\s+([A-Za-z0-9_.-]+)\s+(connected|failed|disabled)/g;
       let m;
       while ((m = re.exec(text))) servers.push({ mark: m[1], id: m[2], state: m[3] });
-      resolve({ ok: servers.some(s => s.state === 'connected'), servers, error: servers.length ? null : (e ? 'kilo mcp list: ' + (e.message || 'ошибка') : null) });
+      resolve({ ok: servers.some(s => s.state === 'connected'), servers, error: servers.length ? null : (e ? 'kilo mcp list: ' + (e.message || 'failed') : null) });
     });
   });
 }
@@ -393,7 +393,7 @@ function stripAnsi(s) { return s.replace(/\u001b\[[0-9;]*m/g, ''); }
 
 async function verify(id, agent) {
   const entry = byId(id);
-  if (!entry) throw new Error('MCP-сервер не найден: ' + id);
+  if (!entry) throw new Error('MCP-server not found: ' + id);
   const e = expandEntry(entry, agent);
   const started = Date.now();
   let result;
@@ -414,7 +414,7 @@ async function verify(id, agent) {
   const v = { ...(a.mcpVerify || {}), [id]: out };
   S.updateAgent(agent, { mcpVerify: v }, true);
   S.emit('mcp-verify', out);
-  log.info(`MCP ${id}/${agent}: ${out.ok ? 'ok' : 'ошибка'}, инструментов ${out.toolCount}` + (out.error ? ' — ' + out.error : ''));
+  log.info(`MCP ${id}/${agent}: ${out.ok ? 'ok' : 'failed'}, tools ${out.toolCount}` + (out.error ? ' — ' + out.error : ''));
   return out;
 }
 
@@ -429,9 +429,9 @@ async function verifyAll(agent) {
 function install(id) {
   return new Promise((resolve) => {
     const entry = byId(id);
-    if (!entry) return resolve({ ok: false, log: 'Сервер не найден' });
+    if (!entry) return resolve({ ok: false, log: 'Server not found' });
     const need = (entry.requires || []).slice();
-    if (!need.length) return resolve({ ok: true, log: 'Зависимости не требуются' });
+    if (!need.length) return resolve({ ok: true, log: 'No dependencies needed' });
     const steps = [];
     const run = (cmd, args, timeout) => new Promise(res => {
       steps.push('$ ' + [cmd, ...args].join(' '));
@@ -452,7 +452,7 @@ function install(id) {
           if (!ok) return resolve({ ok: false, log: steps.join('\n') });
           const installed = await new Promise(r => execFile('uvx', ['--version'], { timeout: 10000 }, e => r(!e)));
           if (!installed) {
-            steps.push('uv установлен, но uvx не в PATH. Перезапусти терминал/пульт.');
+            steps.push('uv installed but uvx missing from PATH. Restart the terminal or dashboard.');
             return resolve({ ok: false, log: steps.join('\n') });
           }
         }
@@ -461,7 +461,7 @@ function install(id) {
         const ok = await run('npx', ['-y', 'playwright@latest', 'install', 'chromium'], 900000);
         if (!ok) return resolve({ ok: false, log: steps.join('\n') });
       }
-      resolve({ ok: true, log: steps.join('\n') || 'Готово' });
+      resolve({ ok: true, log: steps.join('\n') || 'Done' });
     })().catch(e => resolve({ ok: false, log: steps.join('\n') + '\n' + e.message }));
   });
 }

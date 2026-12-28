@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const { DIRS, agentEnv, ensureProfile } = require('./paths');
-const { ensureDir, writeJson, slug } = require('./util');
+const { ensureDir, slug } = require('./util');
 const log = require('./log');
 
 function git(args, opts) {
@@ -85,24 +85,33 @@ async function createWorktree(task, opts) {
   const account = task.account;
   const project = opts.project || task.project;
   if (!(await isRepo(project))) {
-    return { ok: false, error: 'Проект не является git-репозиторием: ' + project, worktree: false };
+    return { ok: false, error: 'Project is not a Git repository: ' + project, worktree: false };
   }
   const base = await head(project);
-  if (!base) return { ok: false, error: 'В репозитории нет коммитов (HEAD пуст)', worktree: false };
+  if (!base) return { ok: false, error: 'Repository has no commits (HEAD empty)', worktree: false };
   const branch = `agent/${account}/${task.id}`;
   const dir = worktreeDir(project, task.id);
   ensureDir(path.dirname(dir));
   if (fs.existsSync(dir)) {
-    const rm = await git(['worktree', 'remove', '--force', dir], { cwd: project, account });
-    if (!rm.ok) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+    // A retry may have useful uncommitted work. Verify ownership before reuse.
+    const registered = await git(['worktree', 'list', '--porcelain', '-z'], { cwd: project, account });
+    const expected = fs.realpathSync(dir);
+    const owned = registered.ok && registered.stdout.split('\0\0').some(entry => {
+      const [location, , ref] = entry.split('\0');
+      const candidate = location.slice('worktree '.length);
+      return ref === 'branch refs/heads/' + branch && fs.existsSync(candidate) &&
+        fs.realpathSync(candidate) === expected;
+    });
+    if (!owned) return { ok: false, error: 'Worktree path already in use: ' + dir };
+    return { ok: true, dir, branch, base: task.baseSha || base, worktree: true };
   }
   const exists = await git(['rev-parse', '--verify', '--quiet', 'refs/heads/' + branch], { cwd: project, account });
   const args = exists.ok
     ? ['worktree', 'add', dir, branch]
     : ['worktree', 'add', '-b', branch, dir, base];
   const r = await git(args, { cwd: project, account, timeout: 120000 });
-  if (!r.ok) return { ok: false, error: r.error || 'git worktree add не удался', worktree: false };
-  log.info(`Worktree создан: ${branch} → ${dir}`);
+  if (!r.ok) return { ok: false, error: r.error || 'git worktree add failed', worktree: false };
+  log.info(`Worktree created: ${branch} → ${dir}`);
   return { ok: true, dir, branch, base, worktree: true };
 }
 
@@ -111,14 +120,14 @@ async function removeWorktree(task, opts) {
   const dir = task.worktreeDir || (task.worktree ? worktreeDir(project, task.id) : null);
   if (!dir) return { ok: true };
   const r = await git(['worktree', 'remove', '--force', dir], { cwd: project, account: task.account, timeout: 60000 });
-  try { if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
-  return { ok: true, removed: dir, note: r.error || null };
+  return r.ok ? { ok: true, removed: dir } : { ok: false, error: r.error };
 }
 
 async function commitWorktree(task, message) {
   const dir = task.worktreeDir;
-  if (!dir) return { ok: false, error: 'Нет worktree' };
-  await git(['add', '-A'], { cwd: dir, account: task.account });
+  if (!dir) return { ok: false, error: 'No worktree' };
+  const staged = await git(['add', '-A'], { cwd: dir, account: task.account });
+  if (!staged.ok) return { ok: false, error: staged.error };
   const r = await git(['commit', '-m', message || `agent(${task.account}): ${task.id}`], { cwd: dir, account: task.account });
   if (!r.ok && !/nothing to commit/i.test(r.stdout + r.stderr)) return { ok: false, error: r.error };
   return { ok: true };
@@ -126,10 +135,10 @@ async function commitWorktree(task, message) {
 
 async function merge(task, opts) {
   const project = task.project;
-  if (!task.branch) return { ok: false, error: 'У задачи нет ветки' };
+  if (!task.branch) return { ok: false, error: 'Task has no branch' };
   const st = await status(project);
   if (!st.clean && !(opts && opts.allowDirty)) {
-    return { ok: false, error: 'В проекте есть незакоммиченные изменения. Закоммить или спрячь их перед merge.', files: st.files };
+    return { ok: false, error: 'Commit or stash project changes before merge.', files: st.files };
   }
   if (task.worktreeDir) {
     const dirty = await status(task.worktreeDir);
@@ -142,7 +151,7 @@ async function merge(task, opts) {
   if (!r.ok) {
     const conflicts = (await git(['diff', '--name-only', '--diff-filter=U'], { cwd: project })).stdout.split(/\r?\n/).filter(Boolean);
     await git(['merge', '--abort'], { cwd: project, account: task.account });
-    return { ok: false, error: 'Конфликт при merge, операция отменена', conflicts };
+    return { ok: false, error: 'Conflict during merge, operation cancelled', conflicts };
   }
   log.info(`Merge ${task.branch} → ${path.basename(project)}`);
   return { ok: true, output: r.stdout.trim() };
@@ -150,32 +159,33 @@ async function merge(task, opts) {
 
 async function rebase(task) {
   const dir = task.worktreeDir;
-  if (!dir) return { ok: false, error: 'Нет worktree для rebase' };
+  if (!dir) return { ok: false, error: 'No worktree for rebase' };
   const dirty = await status(dir);
   if (!dirty.clean) {
-    const c = await commitWorktree(task, `agent(${task.account}): перед rebase`);
+    const c = await commitWorktree(task, `agent(${task.account}): before rebase`);
     if (!c.ok) return c;
   }
   const base = await head(task.project);
-  if (!base) return { ok: false, error: 'Не удалось определить HEAD проекта' };
+  if (!base) return { ok: false, error: 'Could not detect HEAD project' };
   const r = await git(['rebase', base], { cwd: dir, account: task.account, timeout: 180000 });
   if (!r.ok) {
     const conflicts = (await git(['diff', '--name-only', '--diff-filter=U'], { cwd: dir })).stdout.split(/\r?\n/).filter(Boolean);
     await git(['rebase', '--abort'], { cwd: dir, account: task.account });
-    return { ok: false, error: 'Конфликт при rebase, операция отменена', conflicts };
+    return { ok: false, error: 'Conflict during rebase, operation cancelled', conflicts };
   }
   return { ok: true, output: r.stdout.trim() };
 }
 
 async function discard(task) {
   const project = task.project;
-  const dir = task.worktreeDir || (task.worktree ? worktreeDir(project, task.id) : null);
-  if (dir) {
-    await git(['worktree', 'remove', '--force', dir], { cwd: project, account: task.account });
-    try { if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  if (!task.worktreeDir || !task.branch) return { ok: false, error: 'Task has no worktree' };
+  if (fs.existsSync(task.worktreeDir)) {
+    const removed = await removeWorktree(task);
+    if (!removed.ok) return removed;
   }
-  if (task.branch) await git(['branch', '-D', task.branch], { cwd: project, account: task.account });
-  log.info(`Worktree отменён: ${task.branch || task.id}`);
+  const deleted = await git(['branch', '-D', task.branch], { cwd: project, account: task.account });
+  if (!deleted.ok) return { ok: false, error: deleted.error };
+  log.info(`Worktree cancelled: ${task.branch || task.id}`);
   return { ok: true };
 }
 
@@ -212,33 +222,17 @@ async function overlaps(project, files, excludeId) {
   return out;
 }
 
-async function testCommit(account) {
-  ensureProfile(account);
-  const dir = path.join(DIRS.gitTest, account);
-  ensureDir(dir);
-  const file = path.join(dir, 'README.md');
-  if (!fs.existsSync(path.join(dir, '.git'))) {
-    const init = await git(['init', '-b', 'main'], { cwd: dir, account });
-    if (!init.ok) return { ok: false, error: init.error };
-  }
-  fs.writeFileSync(file, '# Git test for ' + account + '\n\n' + new Date().toISOString() + '\n', 'utf8');
-  await git(['add', '-A'], { cwd: dir, account });
-  const msg = 'test: profile identity ' + account + ' ' + Date.now();
-  const c = await git(['commit', '-m', msg], { cwd: dir, account });
-  const logr = await git(['log', '-1', '--format=%an|%ae|%s'], { cwd: dir, account });
-  const parts = logr.stdout.trim().split('|');
-  const cfg = require('./paths').writeGitConfig(account);
-  const out = {
-    ok: c.ok || /nothing to commit/i.test(c.stdout + c.stderr),
-    dir, name: parts[0] || null, email: parts[1] || null, message: parts[2] || null,
-    expected: cfg, error: c.ok ? null : c.error
-  };
-  writeJson(path.join(dir, 'result.json'), out);
-  return out;
+// Resolve the effective identity without creating a repository or any commits.
+async function verifyIdentity(account) {
+  const dir = ensureProfile(account).base;
+  const result = await git(['var', 'GIT_AUTHOR_IDENT'], { cwd: dir, account });
+  const match = result.stdout.match(/^(.+) <([^>]+)> /);
+  if (!result.ok || !match) return { ok: false, error: result.error || 'Missing Git identity' };
+  return { ok: true, name: match[1], email: match[2] };
 }
 
 module.exports = {
   git, isRepo, repoRoot, head, status, changedFiles, diffStat, numstat,
   worktreeDir, createWorktree, removeWorktree, commitWorktree,
-  merge, rebase, discard, details, overlaps, testCommit
+  merge, rebase, discard, details, overlaps, verifyIdentity
 };

@@ -75,13 +75,13 @@ function installCli(opts) {
     const file = path.join(target, name + (WIN ? '.bat' : ''));
     const body = shimBody(name);
     if (fs.lstatSync(file, { throwIfNoEntry: false })) {
-      if (!ownedShim(file, name)) console.warn('Сохранена сторонняя команда: ' + file);
+      if (!ownedShim(file, name)) console.warn('Preserved external command: ' + file);
       else if (!WIN) fs.chmodSync(file, 0o755);
       continue;
     }
     fs.writeFileSync(file, body, { flag: 'wx' });
     if (!WIN) fs.chmodSync(file, 0o755);
-    if (!options.quiet) console.log('  установлен: ' + file);
+    if (!options.quiet) console.log('  installed: ' + file);
   }
 
   // Remove shims for accounts that no longer exist, so `kilo7` cannot point at
@@ -93,9 +93,9 @@ function installCli(opts) {
 
   const pathState = updatePath(target);
   if (!options.quiet) {
-    if (pathState === 'updated') console.log('  PATH обновлён: ' + target + ' (открой новый терминал)');
-    else if (pathState === 'already') console.log('  PATH уже содержит: ' + target);
-    else if (pathState.startsWith('manual')) console.log('  Добавь в PATH вручную: ' + target + ' (' + pathState.slice(8) + ')');
+    if (pathState === 'updated') console.log('  PATH updated: ' + target + ' (open a new terminal)');
+    else if (pathState === 'already') console.log('  PATH already contains: ' + target);
+    else if (pathState.startsWith('manual')) console.log('  Add to PATH manually: ' + target + ' (' + pathState.slice(8) + ')');
   }
   return { target, names, pathState };
 }
@@ -117,10 +117,10 @@ function removeCliShims(opts) {
 if (require.main === module) {
   try {
     const r = installCli();
-    console.log('Готово: nk, kilo (выбор аккаунта), ' + AGENT_IDS.map(a => 'kilo' + a.slice(-1)).join(', '));
+    console.log('Done: nk, kilo (choose an account), ' + AGENT_IDS.map(a => 'kilo' + a.slice(-1)).join(', '));
     if (r.pathState.startsWith('manual')) process.exitCode = 0;
   } catch (e) {
-    console.error('Не удалось установить ярлыки: ' + e.message);
+    console.error('Could not install shortcuts: ' + e.message);
     process.exit(1);
   }
 }

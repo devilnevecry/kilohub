@@ -19,7 +19,7 @@ test.describe('Block 2: retry/continue UI (isolated HOME)', () => {
     // Create a failed task via the API using the existing server. It never
     // completes because the prompt asks for an impossible condition.
     const r = await api('POST', '/api/tasks', {
-      prompt: 'UI проверка кнопок на упавшей задаче',
+      prompt: 'Check actions for failed tasks',
       accounts: ['account1'],
       worktree: false
     });
@@ -42,11 +42,11 @@ test.describe('Block 2: retry/continue UI (isolated HOME)', () => {
         <div class="task-ico error"></div>
         <div class="task-main"><div class="task-title"> synthetic </div></div>
         <div class="task-side">
-          <span class="task-time">сейчас</span>
-          <span class="status-pill error">ошибка</span>
+          <span class="task-time">now</span>
+          <span class="status-pill error">failed</span>
           <div class="task-actions">
-            <button class="btn plain small" data-task-action="retry-step" data-task-id="ui-synthetic-error">Повторить шаг</button>
-            <button class="btn plain small" data-task-action="continue-from" data-task-id="ui-synthetic-error">Продолжить</button>
+            <button class="btn plain small" data-task-action="retry-step" data-task-id="ui-synthetic-error">Retry step</button>
+            <button class="btn plain small" data-task-action="continue-from" data-task-id="ui-synthetic-error">Continue</button>
           </div>
         </div>`;
       list.appendChild(row);
@@ -89,7 +89,7 @@ test.describe('Block 2: retry/continue UI (isolated HOME)', () => {
     await page.waitForSelector('#taskList', { timeout: 15000 });
     const src = await page.evaluate(async () => {
       const js = await (await fetch('/app.js')).text();
-      return js.includes("['чекпоинт',") && js.includes("task.retryCount");
+      return js.includes("['checkpoint',") && js.includes("task.retryCount");
     });
     expect(src).toBe(true);
   });

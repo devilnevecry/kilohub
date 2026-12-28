@@ -1,18 +1,12 @@
 ---
 name: Feature request
-about: Предложить улучшение
+about: Suggest a product improvement
 title: "[feat] "
 labels: enhancement
 ---
 
-## Проблема
+## What are you trying to accomplish?
 
-Какую задачу сейчас приходится решать неудобно?
+## How would you like it to work?
 
-## Предложение
-
-Что предлагаете и как это должно работать с точки зрения пользователя?
-
-## Альтернативы
-
-Какие обходные пути вы пробовали?
+## Alternatives considered

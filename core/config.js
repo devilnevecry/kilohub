@@ -7,7 +7,7 @@ const S = require('./state');
 const log = require('./log');
 const providers = require('./providers');
 
-const CUSTOM_AGENTS = {}; // Kilohub больше не добавляет своих агентов — только нативные Kilo.
+const CUSTOM_AGENTS = {}; // Kilohub uses only native agents from Kilo.
 const CUSTOM_AGENT_KEYS = ['conductor', 'reviewer', 'tester', 'docs', 'architect', 'fast', 'orchestrator'];
 
 const { execFileSync } = require('child_process');
@@ -98,32 +98,32 @@ function buildPermission() {
 const PERMISSION = buildPermission();
 
 function agentsMd(agent) {
-  return `# Kilohub — общие правила (${agent})
+  return `# Kilohub — shared rules (${agent})
 
-Ты работаешь под управлением локального пульта Kilohub. Аккаунт: **${agent}**.
-Все профили изолированы: не читай и не изменяй данные других аккаунтов.
+You are running under the local dashboard Kilohub. Account: **${agent}**.
+Profiles are isolated. Never read or modify other account data.
 
-## Границы
-- Работай только в текущем проекте / worktree. Не выходи за его пределы без явной просьбы.
-- НИКОГДА не читай и не выводи: \`profiles/\`, \`data/\`, \`kilo-hub/accounts\`, \`~/.ssh\`, \`.env\`, \`auth.json\`, токены, пароли, PAT.
-- Если в файле встретился секрет — не цитируй его, замени на \`***\`.
-- Не делай \`git push\`, \`git reset --hard\`, удаление веток и прочие разрушительные операции без явного разрешения.
+## Boundaries
+- Work only in the current project / worktree. Stay within it unless explicitly asked.
+- NEVER read or print: \`profiles/\`, \`data/\`, \`kilo-hub/accounts\`, \`~/.ssh\`, \`.env\`, \`auth.json\`, tokens, passwords, PAT.
+- Replace any secret you encounter with \`***\`.
+- Do not run \`git push\`, \`git reset --hard\`, branch deletion or other destructive operations without explicit permission.
 
 ## Git
-- Идентичность профиля уже настроена (\`Kilo ${agent}\`). Не меняй git config.
-- В worktree работай в ветке \`agent/${agent}/<task>\`; коммить только по просьбе.
-- Перед изменениями проверяй \`git status\`; не смешивай чужие правки со своими.
+- Profile identity is already configured (\`Kilo ${agent}\`). Do not change git config.
+- In worktree work on branch \`agent/${agent}/<task>\`; commit only on request.
+- Before changes check \`git status\`; keep unrelated changes separate.
 
-## Оркестрация
-- Ты можешь делегировать работу другим аккаунтам через MCP-инструменты пульта:
+## Orchestration
+- You may delegate to other accounts via MCP-dashboard tools:
   \`hub_list_agents\`, \`hub_quota\`, \`hub_delegate\`, \`hub_wait\`, \`hub_result\`, \`hub_cancel\`.
-- Делегируй только когда задача действительно независима; по умолчанию не делегируй самому себе.
-- После делегирования дождись результата (\`hub_wait\`) и собери итог. Не дублируй одну задачу в несколько аккаунтов.
-- Если инструменты пульта недоступны — выполни задачу сам и сообщи об этом.
+- Delegate only independent tasks; avoid self-delegation by default.
+- After delegating wait for results (\`hub_wait\`) and summarize. Do not duplicate tasks across accounts.
+- If dashboard tools are unavailable, do the work yourself and report this.
 
-## Стиль
-- Отвечай кратко и по делу, на языке пользователя.
-- В конце задачи: что сделано, какие файлы изменены, как проверено, что осталось.
+## Style
+- Be concise and use the user language.
+- Finish with changes, files, verification and outstanding work.
 `;
 }
 
@@ -172,8 +172,6 @@ function buildConfig(agent, opts) {
     permission: PERMISSION,
     mcp
   };
-  // Убираем собственные агенты Kilohub (conductor/reviewer/tester/docs/architect/fast/
-  // orchestrator) — остаются только нативные агенты Kilo.
   for (const k of CUSTOM_AGENT_KEYS) delete cfg.agent[k];
   if (!cfg.model) delete cfg.model;
   if (!cfg.small_model) delete cfg.small_model;
@@ -206,7 +204,7 @@ function syncAll(opts) {
     try { out.push(syncAgent(a, opts)); }
     catch (e) { log.error('sync ' + a + ': ' + e.message); out.push({ agent: a, error: e.message }); }
   }
-  log.info('Конфиги и AGENTS.md синхронизированы: ' + AGENT_IDS.join(', '));
+  log.info('Configuration and AGENTS.md synced: ' + AGENT_IDS.join(', '));
   return out;
 }
 

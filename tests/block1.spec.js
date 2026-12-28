@@ -51,8 +51,8 @@ test.describe('Block 1: minor UI fixes (DOM checks, isolated HOME)', () => {
       const js = await (await fetch('/app.js')).text();
       return {
         usesLastError: js.includes('a.lastError || a.error'),
-        fallback: js.includes('Причина неизвестна'),
-        title: js.includes('Причина ошибки:'),
+        fallback: js.includes('Unknown error'),
+        title: js.includes('Failure reason:'),
         ellipsisCss: (await (await fetch('/app.css')).text()).includes('text-overflow: ellipsis')
       };
     });
@@ -67,7 +67,7 @@ test.describe('Block 1: minor UI fixes (DOM checks, isolated HOME)', () => {
       const js = await (await fetch('/app.js')).text();
       return {
         label: js.includes('MCP ${(a.mcpSelected || []).length}'),
-        tooltip: js.includes('Подключён ${(a.mcpSelected || []).length} MCP-сервер'),
+        tooltip: js.includes('Connected ${(a.mcpSelected || []).length} MCP server'),
         conditional: js.includes('(a.mcpSelected || []).length ? `<span class="mcp-meta"'),
         svg: js.includes('<path d="M12 2a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2"/>')
       };
@@ -75,7 +75,7 @@ test.describe('Block 1: minor UI fixes (DOM checks, isolated HOME)', () => {
     expect(src).toEqual({ label: true, tooltip: true, conditional: true, svg: true });
   });
 
-  test('4. Кому: header with all/none/hint on right, chips wrap in one row with 8px gap', async ({ page }) => {
+  test('4. Assign to: header with all/none/hint on right, chips wrap in one row with 8px gap', async ({ page }) => {
     const layout = await page.evaluate(() => {
       const head = document.querySelector('.targets-field .targets-head');
       const chips = document.querySelector('#targets');
@@ -97,7 +97,7 @@ test.describe('Block 1: minor UI fixes (DOM checks, isolated HOME)', () => {
     });
     expect(Math.abs(layout.headerY - layout.allY)).toBeLessThan(4);
     expect(Math.abs(layout.allY - layout.hintY)).toBeLessThan(4);
-    expect(layout.hintText).toMatch(/^(никого|\d из 5)$/);
+    expect(layout.hintText).toMatch(/^(none|\d of 5)$/);
     expect(layout.chipCount).toBe(5);
     expect(layout.gap).toBe('8px');
     expect(layout.wrap).toBe('wrap');
@@ -164,7 +164,7 @@ test.describe('Workspace', () => {
     await expect(page.locator('#options')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
     await page.selectOption('#role', 'tester');
-    await page.fill('#prompt', 'Проверить запуск');
+    await page.fill('#prompt', 'Check startup');
     const submitted = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/tasks'));
     await page.press('#prompt', 'Control+Enter');
     expect((await submitted).postDataJSON()).toMatchObject({ accounts: ['account2'], role: 'tester' });

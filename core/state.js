@@ -102,7 +102,7 @@ function load() {
   for (const t of state.tasks) {
     if (t.status === 'running') {
       t.status = 'error';
-      t.error = 'Прервано перезапуском пульта';
+      t.error = 'Interrupted by dashboard restart';
       t.endedAt = t.endedAt || Date.now();
     }
   }

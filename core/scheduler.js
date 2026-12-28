@@ -10,15 +10,7 @@ const log = require('./log');
 let timer = null;
 let ticking = false;
 
-// Достоверно плохой статус для выбора СВОБОДНОГО аккаунта в bestAgent:
-// нет токена или токен истёк (auth.tokenInfo), последняя проба завершилась
-// needLogin=true (auth.cache: 401/нет токена, core/auth.js probeInference),
-// либо не читается БД квоты (quota.status().dbError, core/quota.js).
-// На объекте агента (core/state.js) auth-полей нет — authState живёт только
-// в core/server.js, поэтому здесь синхронно читаем auth.tokenInfo/cache,
-// без сетевой пробы. Нет данных (кэш пуст, expired=null, проба
-// unknown/network с needLogin=false) — НЕ плохо: локальный инструмент,
-// задачи из-за отсутствия пробы не блокируем.
+// Prefer usable profiles. A network error or empty cache is inconclusive.
 function authBad(a, st) {
   if (st && st.dbError) return true;
   let ti = null;
@@ -26,7 +18,6 @@ function authBad(a, st) {
   if (ti && (ti.present === false || ti.expired === true)) return true;
   const c = auth.cache.get(a);
   if (c && c.needLogin === true) {
-    // Файл токена обновился после пробы (перелогин) — запись кэша устарела.
     if (ti && ti.mtime && c.at && ti.mtime > c.at) return false;
     return true;
   }
@@ -47,8 +38,6 @@ function bestAgent(exclude) {
       if (!bestBad || score > bestBad.score) bestBad = { agent: a, score };
     } else if (!best || score > best.score) best = { agent: a, score };
   }
-  // Есть хотя бы один годный/неопределённый — плохих не выбираем. Если все
-  // кандидаты плохие, прежнее поведение: лучший по остатку квоты.
   const pick = best || bestBad;
   return pick ? pick.agent : null;
 }
@@ -62,7 +51,7 @@ function moveQueueFromLimited() {
     if (!target) continue;
     const prev = task.account;
     S.updateTask(task.id, { account: target, reassignedFrom: [...(task.reassignedFrom || []), prev] });
-    log.warn(`Задача ${task.id}: ${prev} исчерпан, перенесена на ${target}`);
+    log.warn(`New task ${task.id}: ${prev} exhausted, moved to ${target}`);
     S.emit('queue-move', { taskId: task.id, from: prev, to: target });
   }
 }
@@ -72,7 +61,7 @@ async function prepareWorktree(task) {
   const auto = (S.get().settings || {}).autoWorktree !== false;
   const want = task.worktree !== undefined ? task.worktree : (a.worktree !== false && auto);
   if (!want) return { ok: true, worktree: false };
-  if (!(await git.isRepo(task.project))) return { ok: true, worktree: false, note: 'проект не git-репозиторий' };
+  if (!(await git.isRepo(task.project))) return { ok: true, worktree: false, note: 'project is not a Git repository' };
   const r = await git.createWorktree(task, { project: task.project });
   if (!r.ok) return { ok: false, error: r.error };
   S.updateTask(task.id, { worktree: true, worktreeDir: r.dir, branch: r.branch, baseSha: r.base }, true);
@@ -80,7 +69,7 @@ async function prepareWorktree(task) {
   const overlap = await git.overlaps(task.project, details.files, task.id);
   if (overlap.length) {
     S.updateTask(task.id, { overlaps: overlap }, true);
-    log.warn(`Пересечение файлов ${task.id}: ` + overlap.map(o => o.task + ' (' + o.files.join(', ') + ')').join('; '));
+    log.warn(`Overlapping files ${task.id}: ` + overlap.map(o => o.task + ' (' + o.files.join(', ') + ')').join('; '));
     S.emit('overlap', { taskId: task.id, overlaps: overlap });
   }
   return { ok: true, worktree: true, dir: r.dir };
@@ -99,9 +88,10 @@ function isNoLongerQueued(taskId) {
 async function dispatch(task) {
   if (supervisor.isRunning(task.id)) return;
   if (supervisor.stopRequested()) {
-    S.updateTask(task.id, { status: 'cancelled', error: 'Остановлено по флагу STOP', endedAt: Date.now() });
-    S.updateAgent(task.account, { status: 'idle', lastError: 'Остановлено по флагу STOP' }, true);
-    log.info(`Задача ${task.id}: остановлена по флагу STOP`);
+    S.updateTask(task.id, { status: 'cancelled', error: 'Stopped by flag STOP', endedAt: Date.now() });
+    S.updateAgent(task.account, { status: 'idle', lastError: 'Stopped by flag STOP' }, true);
+    S.dequeue(task.id);
+    log.info(`New task ${task.id}: stopped by flag STOP`);
     return;
   }
   const st = quota.status(task.account);
@@ -114,16 +104,17 @@ async function dispatch(task) {
   // agent was never marked working and no running entry exists.
   if (isNoLongerQueued(task.id)) {
     S.dequeue(task.id);
-    log.info(`Задача ${task.id}: отменена во время подготовки — запуск прерван`);
+    log.info(`New task ${task.id}: cancelled during preparation`);
     return;
   }
   if (!prep.ok) {
     S.updateTask(task.id, { status: 'error', error: prep.error, endedAt: Date.now() });
     S.updateAgent(task.account, { status: 'error', lastError: prep.error }, true);
-    log.error(`Задача ${task.id}: ${prep.error}`);
+    S.dequeue(task.id);
+    log.error(`New task ${task.id}: ${prep.error}`);
     return;
   }
-  if (prep.note) S.updateTask(task.id, { note: prep.note }, true);
+  if (prep.note) S.updateTask(task.id, { note: prep.note, worktree: prep.worktree });
   S.dequeue(task.id);
   S.updateTask(task.id, { status: 'queued' }, true);
   // Jitter 0-10s when several tasks start on the same model, so a shared
@@ -140,7 +131,7 @@ async function dispatch(task) {
   // status stays untouched and the agent was never marked working.
   if (isNoLongerQueued(task.id)) {
     S.dequeue(task.id);
-    log.info(`Задача ${task.id}: отменена во время ожидания запуска — запуск прерван`);
+    log.info(`New task ${task.id}: cancelled while waiting to start`);
     return;
   }
   const r = supervisor.start(task);
@@ -157,14 +148,11 @@ async function dispatch(task) {
 }
 
 async function tick() {
-  if (ticking) return;
+  if (ticking || !S.get().queue.length) return;
   ticking = true;
   try {
     moveQueueFromLimited();
     for (const aid of AGENT_IDS) {
-      if (supervisor.activeTasks && Object.values(supervisor.activeTasks()).length) {
-        // per-agent check below is enough
-      }
       const a = S.agent(aid);
       if (!a || a.status === 'working') continue;
       if (quota.status(aid).limited) continue;

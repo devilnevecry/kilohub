@@ -32,7 +32,7 @@ function accountsOf(flags) {
 }
 
 function help() {
-  console.log(`Kilohub offline setup (без сервера)
+  console.log(`Kilohub offline setup (without server)
   node bin/setup.js status [--accounts all|account1,account3|1,3]
   node bin/setup.js mcp list [--accounts ...]
   node bin/setup.js mcp apply <id> [id...] [--accounts ...]
@@ -61,7 +61,7 @@ async function main() {
     for (const a of accounts) {
       const agent = S.agent(a);
       console.log([a,
-        'auth=' + (hasAuth(a) ? 'ok' : 'нужен вход'),
+        'auth=' + (hasAuth(a) ? 'ok' : 'sign in required'),
         'mcp=' + mcp.selectedFor(a).join(','),
         'model=' + (agent.model || '—'),
         'quota=' + ((agent.quota && agent.quota.limit) || '—')
@@ -74,7 +74,7 @@ async function main() {
       try {
         const fixed = kiloDb.repairKiloDb(a);
         config.syncAgent(a);
-        return a + ': ok' + (fixed && fixed.changed ? ' (пути kilo.db обновлены)' : '');
+        return a + ': ok' + (fixed && fixed.changed ? ' (paths kilo.db updated)' : '');
       } catch (e) { return a + ': ' + e.message; }
     });
     console.log(res.join('\n'));
@@ -88,26 +88,26 @@ async function main() {
     }
     if (sub === 'apply') {
       const ids = rest.slice(1);
-      if (!ids.length) throw new Error('Укажи id MCP: node bin/setup.js mcp apply git fetch --accounts account1,account3');
+      if (!ids.length) throw new Error('Specify id MCP: node bin/setup.js mcp apply git fetch --accounts account1,account3');
       const known = new Set(mcp.all(accounts[0]).map(e => e.id));
       const bad = ids.filter(id => !known.has(id));
-      if (bad.length) throw new Error('Неизвестные MCP id: ' + bad.join(', ') + ' (доступны: ' + [...known].join(', ') + ')');
+      if (bad.length) throw new Error('Unknown MCP id: ' + bad.join(', ') + ' (available: ' + [...known].join(', ') + ')');
       const r = mcp.apply(ids, accounts);
       console.log(JSON.stringify(r, null, 1));
       return;
     }
     if (sub === 'add') {
       const id = rest[1];
-      if (!id) throw new Error('Укажи id: node bin/setup.js mcp add myid --command "npx -y pkg"');
+      if (!id) throw new Error('Specify id: node bin/setup.js mcp add myid --command "npx -y pkg"');
       const entry = mcp.addCustom({ id, name: flags.name, command: flags.command, url: flags.url, description: flags.description, override: !!flags.override }, accounts);
-      console.log('Добавлен MCP ' + entry.id + ' у ' + entry.accounts.join(', '));
+      console.log('Added MCP ' + entry.id + ' on ' + entry.accounts.join(', '));
       return;
     }
     if (sub === 'remove') {
       const id = rest[1];
-      if (!id) throw new Error('Укажи id MCP для удаления');
+      if (!id) throw new Error('Specify id MCP to delete');
       mcp.removeCustom(id, accounts);
-      console.log('Удалён MCP ' + id + ' у ' + accounts.join(', '));
+      console.log('Removed MCP ' + id + ' on ' + accounts.join(', '));
       return;
     }
     if (sub === 'migrate-shared') {
@@ -119,11 +119,11 @@ async function main() {
       for (const a of accounts) {
         const s = mcp.status(a);
         console.log(a + ': ' + Object.entries(s.tools).filter(([, v]) => v).map(([k]) => k).join(',') +
-          ' · missing: ' + s.servers.filter(x => x.selected && x.missing.length).map(x => x.id + '(' + x.missing.join('/') + ')').join(',') || 'нет');
+          ' · missing: ' + s.servers.filter(x => x.selected && x.missing.length).map(x => x.id + '(' + x.missing.join('/') + ')').join(',') || 'no');
       }
       return;
     }
-    throw new Error('Неизвестная команда mcp: ' + sub);
+    throw new Error('Unknown command mcp: ' + sub);
   }
   if (cmd === 'models') {
     const sub = rest[0] || 'list';
@@ -134,34 +134,34 @@ async function main() {
     }
     if (sub === 'apply') {
       const role = rest[1];
-      if (!role) throw new Error('Укажи роль: code|reason|fast|review|free');
+      if (!role) throw new Error('Specify a role: code|reason|fast|review|free');
       const r = models.applyPreset(accounts, role);
       console.log(r.role + ' → ' + r.model + ' · ' + r.accounts.join(','));
       return;
     }
     if (sub === 'set') {
       const ref = rest[1];
-      if (!ref) throw new Error('Укажи модель: kilo/provider/model');
+      if (!ref) throw new Error('Specify a model: kilo/provider/model');
       const r = models.setModel(accounts, ref, flags.variant);
       console.log(ref + ' → ' + r.join(','));
       return;
     }
-    throw new Error('Неизвестная команда models: ' + sub);
+    throw new Error('Unknown command models: ' + sub);
   }
   if (cmd === 'quota') {
     const sub = rest[0];
     const val = rest[1];
-    if (!sub || val === undefined) throw new Error('Использование: quota limit|reset|offset <значение>');
+    if (!sub || val === undefined) throw new Error('Usage: quota limit|reset|offset <value>');
     for (const a of accounts) {
       if (sub === 'limit') quota.setLimit(a, Number(val));
       else if (sub === 'reset') quota.setResetHour(a, Number(val));
       else if (sub === 'offset') quota.setOffset(a, Number(val));
-      else throw new Error('Неизвестная команда quota: ' + sub);
+      else throw new Error('Unknown command quota: ' + sub);
       console.log(a + ': ' + sub + '=' + val);
     }
     return;
   }
-  throw new Error('Неизвестная команда: ' + cmd);
+  throw new Error('Unknown command: ' + cmd);
 }
 
-main().catch(e => { console.error('Ошибка: ' + e.message); process.exit(1); });
+main().catch(e => { console.error('Error: ' + e.message); process.exit(1); });

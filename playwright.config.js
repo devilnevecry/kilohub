@@ -17,7 +17,9 @@ module.exports = defineConfig({
     navigationTimeout: 60000,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure'
+    ...(process.env.KILOHUB_CHROMIUM
+      ? { launchOptions: { executablePath: process.env.KILOHUB_CHROMIUM }, video: 'off' }
+      : { video: 'retain-on-failure' })
   },
   reporter: [['line'], ['html', { open: 'never' }]],
   projects: [

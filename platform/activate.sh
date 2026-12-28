@@ -7,4 +7,4 @@ case "$(uname -s)" in
 esac
 PATH="$DIR/$OS:$PATH"
 export PATH
-echo "Kilohub CLI доступен: kilo (выбор), kilo1..kilo5"
+echo "Kilohub CLI ready: kilo (choose an account), kilo1..kilo5"

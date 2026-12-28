@@ -1,9 +1,5 @@
 ﻿'use strict';
-/*
- * Уведомления в Telegram.
- * Работают и в соло, и в оркестраторе через хуки жизненного цикла задачи.
- * Любой аккаунт (account1..N) может отправлять сообщения.
- */
+// Per-account Telegram notifications for task lifecycle events.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -73,10 +69,10 @@ function escapeHtml(text) {
 function formatDuration(ms) {
   if (!ms || ms < 0) return '—';
   const s = Math.round(ms / 1000);
-  if (s < 60) return s + ' с';
+  if (s < 60) return s + ' s';
   const m = Math.round(s / 60);
-  if (m < 60) return m + ' мин';
-  return (m / 60).toFixed(1).replace('.0', '') + ' ч';
+  if (m < 60) return m + ' min';
+  return (m / 60).toFixed(1).replace('.0', '') + ' h';
 }
 
 function formatMessage(event, data) {
@@ -84,11 +80,11 @@ function formatMessage(event, data) {
   const a = escapeHtml(d.account || '—');
   const t = escapeHtml(d.taskId || '—');
   const templates = {
-    [EVENT_TYPES.TASK_DONE]: () => '\u2705 <b>Задача завершена</b>\nАккаунт: ' + a + '\nЗадача: ' + t + '\nДлительность: ' + formatDuration(d.durationMs),
-    [EVENT_TYPES.TASK_ERROR]: () => '\u274C <b>Ошибка задачи</b>\nАккаунт: ' + a + '\nЗадача: ' + t + '\nПричина: ' + escapeHtml(d.error || 'неизвестна'),
-    [EVENT_TYPES.TASK_NEED_INPUT]: () => '\u2753 <b>Требуется ввод</b>\nАккаунт: ' + a + '\nЗадача: ' + t + '\nПодсказка: ' + escapeHtml(d.prompt || 'ожидается ввод'),
-    [EVENT_TYPES.QUOTA_EXHAUSTED]: () => '\u26A0\uFE0F <b>Квота исчерпана</b>\nАккаунт: ' + a + '\nЛимит: ' + escapeHtml(d.limit || '—') + '\nСброс: ' + (d.resetAt ? new Date(d.resetAt).toLocaleString('ru-RU') : 'неизвестно'),
-    [EVENT_TYPES.ORCHESTRATOR_STOPPED]: () => '\uD83D\uDED1 <b>Оркестратор остановлен</b>\nПричина: ' + escapeHtml(d.reason || 'неизвестна')
+    [EVENT_TYPES.TASK_DONE]: () => '\u2705 <b>Task completed</b>\nAccount: ' + a + '\nNew task: ' + t + '\nDuration: ' + formatDuration(d.durationMs),
+    [EVENT_TYPES.TASK_ERROR]: () => '\u274C <b>Task failed</b>\nAccount: ' + a + '\nNew task: ' + t + '\nReason: ' + escapeHtml(d.error || 'unknown'),
+    [EVENT_TYPES.TASK_NEED_INPUT]: () => '\u2753 <b>Input required</b>\nAccount: ' + a + '\nNew task: ' + t + '\nHint: ' + escapeHtml(d.prompt || 'awaiting input'),
+    [EVENT_TYPES.QUOTA_EXHAUSTED]: () => '\u26A0\uFE0F <b>Quota exhausted</b>\nAccount: ' + a + '\nLimit: ' + escapeHtml(d.limit || '—') + '\nReset: ' + (d.resetAt ? new Date(d.resetAt).toLocaleString('en-US') : 'unknown'),
+    [EVENT_TYPES.ORCHESTRATOR_STOPPED]: () => '\uD83D\uDED1 <b>Orchestrator stopped</b>\nReason: ' + escapeHtml(d.reason || 'unknown')
   };
   const fn = templates[event];
   // Unknown events must never dump arbitrary data into the chat.
@@ -162,7 +158,7 @@ function flushAggregate(key) {
   if (!item) return;
   aggregates.delete(key);
   const text = formatMessage(item.event, item.data) +
-    (item.count > 1 ? '\n\n\u21BB Повторов за 30 с: ' + (item.count - 1) : '');
+    (item.count > 1 ? '\n\n\u21BB Repeats in 30 s: ' + (item.count - 1) : '');
   doSend(item.event, item.data, text);
 }
 
@@ -244,14 +240,14 @@ function configuredAccounts(cfg) {
 
 async function testTelegram(account) {
   if (!account) return testAllTelegram();
-  return sendTelegram('\uD83E\uDDEA <b>Тест</b> ' + account + ': отправлено через бота этого аккаунта', account);
+  return sendTelegram('\uD83E\uDDEA <b>Test</b> ' + account + ': sent by this account bot', account);
 }
 
 async function testAllTelegram() {
   const accounts = configuredAccounts(loadConfig());
   const results = [];
   for (const acc of accounts) {
-    const r = await sendTelegram('\uD83E\uDDEA <b>Тест</b> ' + acc + ': бот работает', acc);
+    const r = await sendTelegram('\uD83E\uDDEA <b>Test</b> ' + acc + ': bot working', acc);
     results.push({ account: acc, ok: !!r.ok, error: r.error || null });
   }
   return { ok: results.length > 0 && results.every(r => r.ok), results };
@@ -328,7 +324,7 @@ function updateConfig(patch) {
     for (const [acc, val] of Object.entries(p.botTokens)) {
       if (!val || val === '••••••••') continue;
       if (looksLikeTestToken(val)) {
-        throw new Error('Отклонён тестовый токен для ' + acc + ' — используй реальный токен бота');
+        throw new Error('Rejected test token for ' + acc + ' — use a real bot token');
       }
       next.botTokens[acc] = val;
     }

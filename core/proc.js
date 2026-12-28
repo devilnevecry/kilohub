@@ -1,5 +1,5 @@
 'use strict';
-/* Кроссплатформенное завершение дерева процессов (без нативных зависимостей). */
+// Cross-platform process tree shutdown.
 const { execFileSync } = require('child_process');
 
 function killTree(pid) {
