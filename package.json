@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/devilnevecry/kilohub"
+    "url": "https://github.com/l0s33r/kilohub"
   },
   "main": "core/server.js",
   "scripts": {

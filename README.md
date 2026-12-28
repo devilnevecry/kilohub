@@ -11,7 +11,7 @@ Run coding tasks across one to nine isolated Kilo CLI profiles from a local dash
 Use a current Node.js 22 LTS patch or newer, npm and Git. Install Kilo CLI for live tasks. The dashboard has no production npm dependencies or frontend compilation step.
 
 ```sh
-git clone https://github.com/devilnevecry/kilohub.git
+git clone https://github.com/l0s33r/kilohub.git
 cd kilohub
 npm install -g @kilocode/cli
 npm run setup -- --accounts 2 --no-cli -y

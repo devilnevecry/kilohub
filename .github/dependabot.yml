@@ -14,7 +14,7 @@ updates:
     commit-message:
       prefix: "chore(deps):"
     reviewers:
-      - "devilnevecry"
+      - "l0s33r"
     groups:
       dev-deps:
         patterns:
