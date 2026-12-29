@@ -4,6 +4,8 @@
 
 # Kilohub
 
+**English** · [Русский](README.ru.md)
+
 **A local multi-agent workspace for Kilo CLI.**
 
 Run independent coding agents, isolate their changes in Git worktrees, and coordinate them through MCP. One control surface, separate profiles, no hosted dashboard.
@@ -14,7 +16,7 @@ Run independent coding agents, isolate their changes in Git worktrees, and coord
 
 </div>
 
-![Kilohub Tracery workspace in dark theme, simulated accounts](docs/screenshots/workspace-dark-ac4663c6a5.png)
+![Kilohub interface preview (previous mark; simulated accounts)](docs/screenshots/workspace-dark-ac4663c6a5.png)
 
 [Light theme](docs/screenshots/workspace-light-3bfad6a8f7.png) · [Account controls](docs/screenshots/accounts-c51e62b2da.png) · [Mobile layout](docs/screenshots/mobile-04e7d62d31.png)
 
